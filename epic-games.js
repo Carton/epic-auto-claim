@@ -10,6 +10,8 @@ const screenshot = (...a) => resolve(cfg.dir.screenshots, 'epic-games', ...a);
 
 const URL_CLAIM = 'https://store.epicgames.com/en-US/free-games';
 const URL_LOGIN = 'https://www.epicgames.com/id/login?lang=en-US&noHostRedirect=true&redirectUrl=' + URL_CLAIM;
+const loginOnly = process.env.EG_LOGIN_ONLY === '1';
+const interactive = process.stdin.isTTY;
 
 console.log(datetime(), 'started checking epic-games');
 
@@ -62,7 +64,7 @@ if (cfg.debug_network) {
   page.on('response', response => filter(response) && console.log('<<', response.status(), response.url()));
 }
 
-const notify_games = [];
+const gameNotifications = new Map();
 let user;
 
 try {
@@ -71,7 +73,12 @@ try {
     { name: 'HasAcceptedAgeGates', value: 'USK:9007199254740991,general:18,EPIC SUGGESTED RATING:18', domain: 'store.epicgames.com', path: '/' }, // gets rid of 'To continue, please provide your date of birth', https://github.com/vogler/free-games-claimer/issues/275, USK number doesn't seem to matter, cookie from 'Fallout 3: Game of the Year Edition'
   ]);
 
-  await page.goto(URL_CLAIM, { waitUntil: 'domcontentloaded' }); // 'domcontentloaded' faster than default 'load' https://playwright.dev/docs/api/class-page#page-goto
+  const storeResponse = await page.goto(URL_CLAIM, { waitUntil: 'domcontentloaded' }); // 'domcontentloaded' faster than default 'load' https://playwright.dev/docs/api/class-page#page-goto
+  if (storeResponse?.status() === 403) {
+    if (cfg.headless) throw new Error('Epic Store denied access (HTTP 403). Check the site in the browser.');
+    console.log('Epic Store requires a security check. Complete it in the browser.');
+    context.setDefaultTimeout(cfg.login_timeout);
+  }
 
   if (cfg.time) console.timeEnd('startup');
   if (cfg.time) console.time('login');
@@ -85,7 +92,7 @@ try {
     console.info(`Login timeout is ${cfg.login_timeout / 1000} seconds!`);
     await page.goto(URL_LOGIN, { waitUntil: 'domcontentloaded' });
     if (cfg.eg_email && cfg.eg_password) console.info('Using email and password from environment.');
-    else console.info('Press ESC to skip the prompts if you want to login in the browser (not possible in headless mode).');
+    else if (interactive) console.info('Press ESC to skip the prompts if you want to login in the browser (not possible in headless mode).');
     const notifyBrowserLogin = async () => {
       console.log('Waiting for you to login in the browser.');
       await notify('epic-games: no longer signed in and not enough options set for automatic login.');
@@ -95,7 +102,7 @@ try {
         process.exit(1);
       }
     };
-    const email = cfg.eg_email || await prompt({ message: 'Enter email' });
+    const email = cfg.eg_email || interactive && await prompt({ message: 'Enter email' });
     if (!email) await notifyBrowserLogin();
     else {
       // await page.click('text=Sign in with Epic Games');
@@ -108,7 +115,7 @@ try {
       }).catch(_ => { });
       await page.fill('#email', email);
       // await page.click('button[type="submit"]'); login was split in two steps for some time, now email and password are on the same form again
-      const password = email && (cfg.eg_password || await prompt({ type: 'password', message: 'Enter password' }));
+      const password = cfg.eg_password || interactive && await prompt({ type: 'password', message: 'Enter password' });
       if (!password) await notifyBrowserLogin();
       else {
         await page.fill('#password', password);
@@ -123,7 +130,8 @@ try {
       page.waitForURL('**/id/login/mfa**').then(async () => {
         console.log('Enter the security code to continue - This appears to be a new device, browser or location. A security code has been sent to your email address at ...');
         // TODO locator for text (email or app?)
-        const otp = cfg.eg_otpkey && authenticator.generate(cfg.eg_otpkey) || await prompt({ type: 'text', message: 'Enter two-factor sign in code', validate: n => n.toString().length == 6 || 'The code must be 6 digits!' }); // can't use type: 'number' since it strips away leading zeros and codes sometimes have them
+        const otp = cfg.eg_otpkey ? authenticator.generate(cfg.eg_otpkey) : interactive && await prompt({ type: 'text', message: 'Enter two-factor sign in code', validate: n => n.toString().length == 6 || 'The code must be 6 digits!' }); // can't use type: 'number' since it strips away leading zeros and codes sometimes have them
+        if (!otp) return await notifyBrowserLogin();
         await page.locator('input[name="code-input-0"]').pressSequentially(otp.toString());
         await page.click('button[type="submit"]');
       }).catch(_ => { });
@@ -133,6 +141,10 @@ try {
   }
   user = await page.locator('egs-navigation').getAttribute('displayname'); // 'null' if !isloggedin
   console.log(`Signed in as ${user}`);
+  if (loginOnly) {
+    await context.close();
+    process.exit(0);
+  }
   db.data[user] ||= {};
   if (cfg.time) console.timeEnd('login');
   if (cfg.time) console.time('claim all games');
@@ -153,13 +165,15 @@ try {
   const urlSlugs = await Promise.all((await game_loc.elementHandles()).map(a => a.getAttribute('href')));
   const urls = urlSlugs.map(s => 'https://store.epicgames.com' + s);
   console.log('Free games:', urls);
+  const checkedAddOns = new Set();
+  const queuedBaseGames = new Set(urls);
 
   for (const url of urls) {
     if (cfg.time) console.time('claim game');
     await page.goto(url); // , { waitUntil: 'domcontentloaded' });
     const purchaseBtn = page.locator('button[data-testid="purchase-cta-button"] >> :has-text("e"), :has-text("i")').first(); // when loading, the button text is empty -> need to wait for some text {'get', 'in library', 'requires base game'} -> just wait for e or i to not be too specific; :text-matches("\w+") somehow didn't work - https://github.com/vogler/free-games-claimer/issues/375
     await purchaseBtn.waitFor();
-    const btnText = (await purchaseBtn.innerText()).toLowerCase(); // barrier to block until page is loaded
+    const btnText = (await purchaseBtn.innerText()).trim().toLowerCase(); // barrier to block until page is loaded
 
     // click Continue if 'This game contains mature content recommended only for ages 18+'
     if (await page.locator('button:has-text("Continue")').count() > 0) {
@@ -196,7 +210,7 @@ try {
     console.log('Current free game:', chalk.blue(title));
     if (bundle_includes) console.log('  This bundle includes:', bundle_includes);
     const notify_game = { title, url, status: 'failed' };
-    notify_games.push(notify_game); // status is updated below
+    gameNotifications.set(game_id, notify_game); // status is updated below
 
     if (btnText == 'in library') {
       console.log('  Already in library! Nothing to claim.');
@@ -208,14 +222,20 @@ try {
       console.log('  Requires base game! Nothing to claim.');
       notify_game.status = 'requires base game';
       db.data[user][game_id].status ||= 'failed:requires-base-game';
-      // TODO claim base game if it is free
-      const baseUrl = 'https://store.epicgames.com' + await page.locator('a:has-text("Overview")').getAttribute('href');
-      console.log('  Base game:', baseUrl);
-      // await page.click('a:has-text("Overview")');
-      // TODO handle this via function call for base game above since this will never terminate if DRYRUN=1
-      urls.push(baseUrl); // add base game to the list of games to claim
-      urls.push(url); // add add-on itself again
-    } else { // GET
+      if (!checkedAddOns.has(game_id)) {
+        checkedAddOns.add(game_id);
+        const [overview] = await page.getByRole('link', { name: 'Overview', exact: true }).all();
+        const href = await overview?.getAttribute('href');
+        const baseUrl = href && new URL(href, page.url());
+        if (baseUrl?.origin === new URL(URL_CLAIM).origin && baseUrl.href !== page.url()) {
+          if (!queuedBaseGames.has(baseUrl.href)) {
+            queuedBaseGames.add(baseUrl.href);
+            urls.push(baseUrl.href);
+          }
+          if (!cfg.dryrun) urls.push(url);
+        }
+      }
+    } else if (btnText == 'get') {
       console.log('  Not in library yet! Click', btnText);
       await purchaseBtn.click({ delay: 11 }); // got stuck here without delay (or mouse move), see #75, 1ms was also enough
 
@@ -255,6 +275,19 @@ try {
       }).catch(_ => { });
 
       if (cfg.debug) await page.pause();
+      const placeOrder = iframe.locator('button:has-text("Place Order"):not(:has(.payment-loading--loading))');
+      await placeOrder.waitFor();
+      const totalLabel = iframe.getByText(/^(?:order )?total(?:\s*\([A-Z]{3}\))?$/i).filter({ visible: true });
+      const totalRow = await totalLabel.count() === 1 ? await totalLabel.locator('..').innerText() : '';
+      const zeroTotal = /^(?:order )?total(?:\s*\([A-Z]{3}\))?\s*(?:[A-Z]{2}\s*)?(?:\p{Sc}\s*|[A-Z]{3}\s+)?0(?:[.,]0{1,3})?(?:\s*\p{Sc}|\s*[A-Z]{3})?$/iu;
+      if (!zeroTotal.test(totalRow.trim())) {
+        console.error('  Skipping order because its checkout total could not be verified as zero.');
+        db.data[user][game_id].status = 'failed:checkout-total';
+        process.exitCode ||= 1;
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
+      console.log('  Checkout total verified as zero.');
       if (cfg.dryrun) {
         console.log('  DRYRUN=1 -> Skip order!');
         notify_game.status = 'skipped';
@@ -263,7 +296,7 @@ try {
       }
 
       // Playwright clicked before button was ready to handle event, https://github.com/vogler/free-games-claimer/issues/84#issuecomment-1474346591
-      await iframe.locator('button:has-text("Place Order"):not(:has(.payment-loading--loading))').click({ delay: 11 });
+      await placeOrder.click({ delay: 11 });
 
       // I Agree button is only shown for EU accounts! https://github.com/vogler/free-games-claimer/pull/7#issuecomment-1038964872
       const btnAgree = iframe.locator('button:has-text("I Accept")');
@@ -304,6 +337,9 @@ try {
 
       const p = screenshot(`${game_id}.png`);
       if (!existsSync(p)) await page.screenshot({ path: p, fullPage: false }); // fullPage is quite long...
+    } else {
+      console.log('  Skipping because the store does not show a Get button.');
+      notify_game.status = 'skipped';
     }
     if (cfg.time) console.timeEnd('claim game');
   }
@@ -315,6 +351,7 @@ try {
   if (error.message && process.exitCode != 130) notify(`epic-games failed: ${error.message.split('\n')[0]}`);
 } finally {
   await db.write(); // write out json db
+  const notify_games = [...gameNotifications.values()];
   if (notify_games.filter(g => g.status == 'claimed' || g.status == 'failed').length) { // don't notify if all have status 'existed', 'manual', 'requires base game', 'unavailable-in-region', 'skipped'
     notify(`epic-games (${user}):<br>${html_game_list(notify_games)}`);
   }
