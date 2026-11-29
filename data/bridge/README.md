@@ -24,7 +24,7 @@
 - 本体免费的游戏（如 Firestone）点 Get 走 `quick-purchase`，不弹结账也不弹验证码。
 - **登录会自愈。** 只要一年期的 `REFRESH_EPIC_EG1` 或 "记住登录" 的 `EPIC_SSO_RM` 还有效，页面加载时会自动续出会话。万一页面停在未登录视图，`claim.py` 会走 "Sign in → Confirm Your Account → 点账户卡片"（不需要密码）。两者都失败才需要人工登录。
 - 解题用 `data/config.json`（0600，已被 `data/*` 规则整体忽略）里 `vision` 段配置的视觉模型 API（OpenAI 兼容格式；`./vision.py test` 验证连通）。只在真的出现验证码时才会调用，key 永不入库。
-- **模型选型**：默认 `gpt-6.1-terra`（`data/config.json` 的 `vision.model`）。真实历史挑战图上的实测（`./eval_models.py [MODEL…]`，测试集在 `run/captcha-testset/`，从 Firefox 缓存恢复并逐项人工裁定基准）：gpt-4o 3/7，gpt-6-luna 7/7 但 3–20 秒，gpt-6.1-terra 7/7 且 3–5 秒，gpt-6.2-astra 7/7；terra 最快且置信度满档，对 120 秒挑战时限余量最大。
+- **模型选型**：默认 `gpt-6.1-terra`（`data/config.json` 的 `vision.model`）。真实历史挑战图上的实测（`./eval_models.py [MODEL…]`，测试集在 `run/captcha-testset/`，从 Firefox 缓存恢复并逐项人工裁定基准）：gpt-4o 3/7，gpt-6-luna 7/7 但 3–20 秒，gpt-6.1-terra 7/7 且 3–5 秒，gpt-6.2-sol 7/7（3.4–4.7 秒，输入价 $2/M 是 terra $1/M 的两倍），gpt-6.2-astra 7/7（$8/M）；没有 gpt-6.2-terra 这个型号，terra 是 6.1 代。terra 最便宜且最快，对 120 秒挑战时限余量最大。
 
 ## 运维
 
