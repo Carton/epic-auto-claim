@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Real mouse click at viewport coordinates of the bridge browser: xclick2.py X Y"""
+import os
 import sys, time
-sys.path.insert(0, "~/opensource/epic-auto-claim/data/bridge")
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.realpath(__file__)))
 import br
 x, y = float(sys.argv[1]), float(sys.argv[2])
 o = br.eval_js("return {sx: mozInnerScreenX, sy: mozInnerScreenY, dpr: devicePixelRatio}")

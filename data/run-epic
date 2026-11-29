@@ -1,177 +1,27 @@
 #!/bin/bash
+# Epic free-game claiming through the bridge-driven Firefox. Two modes:
+#   bridge               scheduled claim: data/epic-cron runs this; data/bridge/claim.py works
+#   manual-bridge-login  first-time (or expired) login: the same browser under noVNC; as soon as
+#                        the store reports the session back, the session is closed and a claim
+#                        run starts right away
+# One lock (fd 9) covers both, so a manual session and the scheduler never overlap; it is held
+# until the claim script exits.
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "$0")/.."
 repo=$PWD
-runtime="$repo/data/runtime"
-linux="$runtime/linux"
-export PATH="$runtime/node/bin:$linux/usr/bin:/usr/local/bin:/usr/bin:/bin"
-export LD_LIBRARY_PATH="$linux/usr/lib/x86_64-linux-gnu"
-export PLAYWRIGHT_BROWSERS_PATH="$runtime/browsers"
-export BROWSER_DIR="$repo/data/browser"
-export DEBUG=0 PWDEBUG=0 DEBUG_NETWORK=0 RECORD=0
-lock=epic.lock
-password_file=epic-vnc-password
-vnc_port=16080
-display_number=77
-mode=${1:-claim}
-if [[ $mode == claim ]]; then
-  lock=epic-claimer.lock
-  password_file=
-  display_number=81
-  export BROWSER_DIR="$repo/data/browser-claimer"
-elif [[ $mode == manual-release-login ]]; then
-  lock=epic-release.lock
-  password_file=epic-vnc-release-password
-  vnc_port=16081
-  display_number=78
-  if [[ ${EPIC_CHROME_CHECK:-0} == 1 ]]; then
-    lock=epic-chrome-check.lock
-    password_file=epic-vnc-chrome-check-password
-    vnc_port=16083
-    display_number=80
-  elif [[ ${EPIC_PROXY_CHECK:-0} == 1 ]]; then
-    lock=epic-release-proxy-check.lock
-    password_file=epic-vnc-proxy-check-password
-    vnc_port=16082
-    display_number=79
-  fi
-elif [[ $mode == bridge ]]; then
-  # Automated claim through the bridge extension on the vanilla Firefox profile (data/bridge).
-  # The script starts its own display and browser and stops them again.
-  lock=epic-release.lock
-  password_file=
-  display_number=84
-elif [[ $mode == manual-bridge-login ]]; then
-  # noVNC on the display and profile the bridge mode uses: log in by hand or just watch.
-  lock=epic-release.lock
-  password_file=epic-vnc-bridge-password
-  vnc_port=16084
-  display_number=84
-fi
-exec 9> "$repo/data/$lock"
+mode=${1:-bridge}
+case "$mode" in
+  bridge | manual-bridge-login) ;;
+  *) printf 'Unknown Epic run mode: %s (bridge | manual-bridge-login)\n' "$mode" >&2; exit 2 ;;
+esac
+exec 9> "$repo/data/epic-release.lock"
 flock -n 9 || { printf '%s\n' 'Epic task already running.' >&2; exit 75; }
 
-case "$mode" in
-  claim|login|manual-login|manual-release-login|bridge|manual-bridge-login) ;;
-  *) printf 'Unknown Epic run mode: %s\n' "$mode" >&2; exit 2 ;;
-esac
 if [[ $mode == bridge ]]; then
-  # fd 9 stays open across exec, so the lock is held until the claim script exits.
   exec python3 "$repo/data/bridge/claim.py" </dev/null
 fi
 
-login_dir=$(mktemp -d "$runtime/login.XXXXXX")
-pids=()
-cleanup() {
-  if (( ${#pids[@]} )); then
-    kill "${pids[@]}" 2>/dev/null || true
-    wait "${pids[@]}" 2>/dev/null || true
-  fi
-  if [[ -n $password_file ]]; then rm -f -- "$repo/data/$password_file"; fi
-  rm -rf -- "$login_dir"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-export DISPLAY=":$display_number" XAUTHORITY="$login_dir/Xauthority"
-touch "$XAUTHORITY"
-printf 'add %s . %s\n' "$DISPLAY" "$(mcookie)" | xauth -q -f "$XAUTHORITY"
-FGC_XKB_BIN="$linux/usr/bin" LD_PRELOAD="$runtime/xvfb-xkb-path.so" \
-  Xvfb "$DISPLAY" -auth "$XAUTHORITY" -screen 0 1280x900x24 -nolisten tcp -noreset \
-  > "$login_dir/xvfb.log" 2>&1 &
-pids+=("$!")
-for ((i=0; i<50; i++)); do
-  [[ -S "/tmp/.X11-unix/X$display_number" ]] && break
-  kill -0 "${pids[0]}" 2>/dev/null || { cat "$login_dir/xvfb.log"; exit 1; }
-  sleep 0.1
-done
-[[ -S "/tmp/.X11-unix/X$display_number" ]]
-if [[ $mode == manual-bridge-login ]] && ! kill -0 "${pids[0]}" 2>/dev/null; then
-  # The display was already running: it belongs to data/bridge (br.py), with its own Xauthority.
-  export XAUTHORITY="$repo/data/bridge/run/Xauthority"
-fi
-if [[ $mode == manual-bridge-login ]]; then
-  # The host spawned by this Firefox must use the same runtime dir as the br.py client.
-  export EPIC_BRIDGE_RUN="$repo/data/bridge/run"
-fi
-if [[ $mode == claim ]]; then
-  export SHOW=1 EG_REQUIRE_SESSION=1
-  node -e 'const p = require("./node_modules/playwright-firefox/package.json"); const b = require("./node_modules/playwright-core/browsers.json").browsers.find(b => b.name === "firefox"); console.log("Node " + process.versions.node + ", Playwright " + p.version + ", Firefox " + b.browserVersion + " (Xvfb).");'
-  if [[ ! -r "$BROWSER_DIR/prefs.js" ]]; then
-    printf 'Epic browser profile is missing or unreadable: %s\n' "$BROWSER_DIR" >&2
-    exit 1
-  fi
-  if rg -q '^user_pref\("network\.proxy\.type",\s*1\);$' "$BROWSER_DIR/user.js" 2>/dev/null; then
-    printf '%s\n' 'Firefox profile is configured to use a manual proxy.'
-  else
-    printf '%s\n' 'No manual proxy configured in Firefox user.js.'
-  fi
-  node epic-games.js </dev/null &
-  pids+=("$!")
-  wait "${pids[1]}"
-  exit
-fi
-
-# The password is available only to the VPS user through the private login directory.
-openssl rand -hex 4 > "$login_dir/password"
-x11vnc -display "$DISPLAY" -auth "$XAUTHORITY" -rfbport 0 -rfbportv6 0 -no6 -noipv6 \
-  -unixsock "$login_dir/vnc.sock" -passwdfile "$login_dir/password" -forever \
-  > "$login_dir/x11vnc.log" 2>&1 &
-pids+=("$!")
-for ((i=0; i<50; i++)); do
-  [[ -S "$login_dir/vnc.sock" ]] && break
-  kill -0 "${pids[1]}" 2>/dev/null || { cat "$login_dir/x11vnc.log"; exit 1; }
-  sleep 0.1
-done
-[[ -S "$login_dir/vnc.sock" ]]
-PYTHONPATH="$linux/usr/lib/python3/dist-packages" websockify \
-  --web "$linux/usr/share/novnc" --unix-target "$login_dir/vnc.sock" 127.0.0.1:$vnc_port \
-  > "$login_dir/websockify.log" 2>&1 &
-pids+=("$!")
-for ((i=0; i<50; i++)); do
-  if curl -fsS --max-time 1 http://127.0.0.1:$vnc_port/vnc.html > /dev/null 2>&1; then break; fi
-  kill -0 "${pids[2]}" 2>/dev/null || { cat "$login_dir/websockify.log"; exit 1; }
-  sleep 0.1
-done
-kill -0 "${pids[2]}"
-curl -fsS --max-time 2 http://127.0.0.1:$vnc_port/vnc.html > /dev/null
-ln -sfn "$login_dir/password" "$repo/data/$password_file"
-printf 'Login password file: %s\n' "$login_dir/password"
-if [[ ${1:-} == manual-release-login && ${EPIC_CHROME_CHECK:-0} == 1 ]]; then
-  chrome="$runtime/chrome-release/current/chrome"
-  if [[ ${EPIC_PROXY_CHECK:-0} == 1 ]]; then
-    chrome_profile="$repo/data/browser-chrome-proxy-check"
-    proxy_arg=--proxy-server=http://127.0.0.1:7890
-  else
-    chrome_profile="$repo/data/browser-chrome-direct-check"
-    proxy_arg=--no-proxy-server
-  fi
-  mkdir -p "$chrome_profile"
-  timeout --kill-after=15s 45m "$chrome" --user-data-dir="$chrome_profile" \
-    --no-first-run --no-default-browser-check --window-size=1280,860 "$proxy_arg" \
-    https://www.whatismyip.com/ 'https://www.epicgames.com/id/login?lang=en-US' </dev/null &
-elif [[ ${1:-} == manual-login || ${1:-} == manual-release-login || ${1:-} == manual-bridge-login ]]; then
-  if [[ ${1:-} == manual-release-login || ${1:-} == manual-bridge-login ]]; then
-    firefox="$runtime/firefox-release/current/firefox"
-    BROWSER_DIR="$repo/data/browser-release"
-    if [[ ${EPIC_PROXY_CHECK:-0} == 1 ]]; then
-      BROWSER_DIR="$repo/data/browser-release-proxy-check"
-    fi
-  else
-    firefox=$(node --input-type=module -e 'import { firefox } from "playwright-firefox"; console.log(firefox.executablePath())')
-  fi
-  mkdir -p "$BROWSER_DIR"
-  url='https://www.epicgames.com/id/login?lang=en-US'
-  if [[ ${EPIC_OPEN_STORE:-0} == 1 ]]; then
-    url='https://store.epicgames.com/en-US/free-games'
-  fi
-  timeout --kill-after=15s 45m "$firefox" -no-remote -profile "$BROWSER_DIR" \
-    --width 1280 --height 860 "$url" </dev/null &
-else
-  export SHOW=1 EG_LOGIN_ONLY=1 LOGIN_TIMEOUT=2700 WIDTH=1280 HEIGHT=860
-  node epic-games.js </dev/null &
-fi
-pids+=("$!")
-wait -n "${pids[@]}"
+# manual-bridge-login: browser under noVNC, wait for the login, then claim in the same lock.
+python3 "$repo/data/bridge/manual_login.py"
+exec python3 "$repo/data/bridge/claim.py" </dev/null
