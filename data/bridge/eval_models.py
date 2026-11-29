@@ -81,17 +81,31 @@ def popup_frac(fx, fy):
 
 
 def score(answer, case):
+    """Hits require: exactly as many actions as the truth expects (no extra clicks), every truth
+    item hit exactly once, and for drag cases every piece taken FROM its tray slot."""
     truth = case[4]
-    boxes = [i.get("box") for i in answer.get("items") or []]
-    boxes += [d.get("to_box") for d in answer.get("drags") or []]  # where things are dropped
-    hits = []
+    items = [i.get("box") for i in answer.get("items") or [] if isinstance(i, dict)]
+    drags = [d for d in answer.get("drags") or [] if isinstance(d, dict)]
+    targets = items + [d.get("to_box") for d in drags]
+    if len(targets) != len(truth):
+        return [(w, False) for w, _ in truth], targets
+    hits, used = [], [False] * len(targets)
     for what, (fx1, fy1, fx2, fy2) in truth:
         x1, y1 = popup_frac(fx1, fy1); x2, y2 = popup_frac(fx2, fy2)
-        centre = [(x1 + x2) / 2, (y1 + y2) / 2]
-        hit = any(b and len(b) == 4 and x1 - 2 <= (b[0] + b[2]) / 2 <= x2 + 2 and y1 - 2 <= (b[1] + b[3]) / 2 <= y2 + 2
-                  for b in boxes if isinstance(b, list))
+        hit = False
+        for i, b in enumerate(targets):
+            if isinstance(b, list) and len(b) == 4 and not used[i] and \
+                    x1 - 2 <= (b[0] + b[2]) / 2 <= x2 + 2 and y1 - 2 <= (b[1] + b[3]) / 2 <= y2 + 2:
+                used[i] = hit = True
+                break
         hits.append((what, hit))
-    return hits, boxes
+    for piece, cx, cy in case[3]:  # drag origin: the piece must come from its tray slot
+        px, py = popup_frac(cx, cy)
+        if not any(isinstance(d.get("from_box"), list) and len(d["from_box"]) == 4 and
+                   abs((d["from_box"][0] + d["from_box"][2]) / 2 - px) < 8 and
+                   abs((d["from_box"][1] + d["from_box"][3]) / 2 - py) < 8 for d in drags):
+            hits.append(("%s (from tray)" % piece[:10], False))
+    return hits, targets
 
 
 def run(model):

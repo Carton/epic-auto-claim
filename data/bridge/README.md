@@ -13,7 +13,7 @@
 | `ext/`、`host.py`、`build.sh` | Firefox 扩展 "Epic Bridge" 及其原生消息宿主。扩展由 Firefox 安装目录里的 autoconfig（`defaults/pref/autoconfig.js`、`epic-bridge.cfg`）在每次启动时以临时扩展加载；`build.sh` 写 `~/.mozilla/native-messaging-hosts/epic_bridge.json`。 |
 | `hc.py`、`cap.py`、`burst.py`、`xclick2.py`、`xdrag.py` | 手动调试验证码时用的辅助命令。 |
 | `check.py` | 静态检查：语法，以及函数用到的全局名是否都存在。改完脚本后跑一次 `./check.py`。 |
-| `run/` | 运行期文件：`claim.log`、`state.json`（每个游戏的结果和订单号）、`firefox.log`、`bridge.log`。 |
+| `run/` | 运行期产物：`firefox.log`、`bridge.log`、socket、Xauthority 等。`claim.log` 和 `state.json`（每个游戏的结果和订单号）在本目录根部。 |
 
 ## 必须知道的几件事
 
@@ -32,4 +32,5 @@
 - **手动跑一次**：`./data/run-epic bridge`。只看状态不领取：`python3 data/bridge/claim.py --list`。只领指定游戏：`python3 data/bridge/claim.py <slug>`。
 - **人工登录或旁观**：`./data/run-epic manual-bridge-login` 会在同一个 profile 上开浏览器并提供 noVNC（`127.0.0.1:16084`，密码在 `data/epic-vnc-bridge-password`），45 分钟后自动结束。本地执行 `ssh -L 16084:127.0.0.1:16084 <vps>` 后访问 `http://127.0.0.1:16084/vnc.html`。它和自动领取共用锁 `data/epic-release.lock`，不会同时运行。
 - **通知**：如果存在可执行的 `data/bridge/notify.sh`，每次运行结束会用两个参数调用它（标题、正文）。
-- 退出码：`0` 全部目标游戏都已在库；`1` 有游戏没领到；`2` 没能开始（浏览器、代理、Cloudflare、登录）。`epic-cron` 对 `2` 会在 3 小时后重试，其余情况按 22 小时排期。
+- 退出码：`0` 全部目标游戏都已在库；`1` 有游戏没领到（或整体超时）；`2` 没能开始（浏览器、代理、Cloudflare、登录被阻塞）。`epic-cron` 对 `2` 在 3 小时后重试，`1` 和超时（50 分钟被杀）在 6 小时后重试，其余情况按 22 小时排期。
+- 扩展的加载依赖 Firefox 安装目录里的 autoconfig 两个文件，`./build.sh` 会（重新）生成它们，新环境装完 runtime 后执行一次即可。

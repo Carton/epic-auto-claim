@@ -13,6 +13,7 @@ import argparse
 import base64
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -151,26 +152,46 @@ def parse(text):
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         raise RuntimeError("no JSON object in the answer")
-    return json.loads(m.group(0))
+
+    def reject(const):
+        raise ValueError("JSON constant %s is not allowed" % const)
+
+    return json.loads(m.group(0), parse_constant=reject)
+
+
+def finite(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def check(answer):
     """Return a problem description, or None when the answer can be executed."""
-    boxes = [i.get("box") for i in answer.get("items") or []]
-    boxes += [d.get(k) for d in answer.get("drags") or [] for k in ("from_box", "to_box")]
-    for b in boxes:
-        if not (isinstance(b, list) and len(b) == 4 and all(isinstance(v, (int, float)) for v in b)):
-            return "a box is missing or not [x1, y1, x2, y2]"
-        if max(b) > 100 or min(b) < 0:
-            return "a coordinate is outside 0..100, so it is not a percentage"
-        if b[2] <= b[0] or b[3] <= b[1]:
-            return "a box is empty (x1 must be smaller than x2 and y1 smaller than y2)"
+    if not isinstance(answer, dict):
+        return "the answer is not a JSON object"
+    entries = [("item", i) for i in answer.get("items") or []] + \
+              [("drag", d) for d in answer.get("drags") or []]
+    boxes = []
+    for kind, e in entries:
+        if not isinstance(e, dict):
+            return "an %s entry is not an object" % kind
+        keys = ("box",) if kind == "item" else ("from_box", "to_box")
+        for k in keys:
+            b = e.get(k)
+            if not (isinstance(b, list) and len(b) == 4 and all(finite(v) for v in b)):
+                return "a %s %s is missing or not [x1, y1, x2, y2] of finite numbers" % (kind, k)
+            if max(b) > 100 or min(b) < 0:
+                return "a coordinate is outside 0..100, so it is not a percentage"
+            if b[2] <= b[0] or b[3] <= b[1]:
+                return "a box is empty (x1 must be smaller than x2 and y1 smaller than y2)"
+            boxes.append(b)
+    conf = answer.get("confidence")
+    if conf is not None and not (finite(conf) and 0 <= conf <= 1):
+        return "confidence is not a number between 0 and 1"
     if not boxes:
         return "items and drags are both empty"
     return None
 
 
-def ask(shot, model=None, with_frames=False, tries=3):
+def ask(shot, model=None, with_frames=False, tries=3, deadline=None):
     files = [os.path.join(shot, "g0.png")]
     note = ""
     if with_frames:
@@ -180,8 +201,12 @@ def ask(shot, model=None, with_frames=False, tries=3):
     messages = [{"role": "user", "content": [{"type": "text", "text": PROMPT.format(frames=note)}]}]
     last = None
     for _ in range(tries):
-        text, dt = vision.chat(model, files, messages)
-        files = []
+        remaining = None if deadline is None else deadline - time.time()
+        if remaining is not None and remaining < 10:
+            raise RuntimeError("no time left for another model request (%.0fs left)" % remaining)
+        # The images ride along on every call: a fix retry without them would be answered blind.
+        text, dt = vision.chat(model, files, messages,
+                               timeout=60 if remaining is None else max(15, min(90, remaining - 5)))
         try:
             answer = parse(text)
             problem = check(answer)
@@ -212,33 +237,41 @@ def fmt(p):
     return "(%d,%d)" % (round(p[0]), round(p[1]))
 
 
-def solve_page(model=None, dry=False, min_conf=0.6):
-    model = model or MODEL
-    """One page: capture, ask (adding frames for animated or doubtful cases), return the answer."""
+def solve_page(model=None, dry=False, min_conf=0.6, deadline=None):
+    """One page: capture, ask (adding frames for animated or doubtful cases), act, return the
+    answer - or None when the challenge disappeared before the answer could be used."""
     shot = shoot(burst=1)
-    answer, dt = ask(shot, model)
+    answer, dt = ask(shot, model, deadline=deadline)
     print("still %.1fs | %s | conf=%s | %s" % (dt, answer.get("instruction"), answer.get("confidence"), json.dumps(answer.get("items") or answer.get("drags"), ensure_ascii=False)))
     if ANIMATED.search(answer.get("instruction") or "") or float(answer.get("confidence") or 0) < min_conf:
         add_frames(shot)
-        answer2, dt = ask(shot, model, with_frames=True)
+        answer2, dt = ask(shot, model, with_frames=True, deadline=deadline)
         print("frames %.1fs | conf=%s | %s | %s" % (dt, answer2.get("confidence"), answer2.get("target"), json.dumps(answer2.get("items") or answer2.get("drags"), ensure_ascii=False)))
         answer = answer2
     else:
         print("target:", answer.get("target"))
+    st = hc.state()
+    if not dry and not (st and st["open"] and st["left"] > 2):
+        print("challenge gone before the answer could be used (%s); not clicking" % (st and st["why"]))
+        return None
     act(answer, dry)
     return answer
 
 
-def run(model=None, dry=False, pages=5):
-    model = model or MODEL
+def run(model=None, dry=False, pages=5, deadline=None):
     """Solve the open challenge page by page."""
     for _ in range(pages):
         st = hc.state()
         if not (st and st["open"] and st["left"] > 8):
             print("popup not open:", st)
             return
-        solve_page(model, dry)
+        if deadline is not None and deadline - time.time() < 25:
+            print("out of time before another page can be solved (%.0fs left)" % (deadline - time.time()))
+            return
+        answer = solve_page(model, dry, deadline=deadline)
         if dry:
+            return
+        if answer is None:
             return
         time.sleep(0.4)
         hc.click(list(hc.BUTTON))

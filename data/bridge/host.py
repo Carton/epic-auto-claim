@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-RUN_DIR = os.environ.get("EPIC_BRIDGE_RUN") or os.path.dirname(os.path.realpath(__file__))
+RUN_DIR = os.environ.get("EPIC_BRIDGE_RUN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "run")
 SOCK = os.path.join(RUN_DIR, "bridge.sock")
 LOG = os.path.join(RUN_DIR, "bridge.log")
 REQUEST_TIMEOUT = 180

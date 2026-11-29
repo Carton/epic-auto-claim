@@ -3,4 +3,8 @@
 run/
 claim.log
 state.json
+state.json.tmp
+vision.json
 __pycache__/
+*.sock
+bridge.log

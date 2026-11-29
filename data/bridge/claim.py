@@ -304,6 +304,26 @@ def checkout_text():
     return checkout("return (d.body.innerText || '').replace(/\\s+/g, ' ')") or ""
 
 
+def free_checkout(text):
+    """True when the checkout body really is a free order: the free phrase is there and every
+    currency amount on the page parses to zero ("CN¥0.00"). Guard rails for the order click."""
+    if not re.search(r"this is free|add it to your library", text, re.I):
+        return False
+    amounts = re.findall(r"[¥$€£]\s*([0-9][\d.,]*)", text)
+    for a in amounts:
+        a = a.rstrip(".,")
+        if a.count(",") and a.count("."):  # "1,234.56" or "1.234,56"
+            a = a.replace(",", "") if a.rindex(".") > a.rindex(",") else a.replace(".", "").replace(",", ".")
+        else:
+            a = a.replace(",", ".")
+        try:
+            if float(a) != 0.0:
+                return False
+        except ValueError:
+            return False
+    return bool(amounts)
+
+
 def checkout_button(pattern):
     code = ("const b = [...d.querySelectorAll('button')].find(b => new RegExp(args[0], 'i').test(b.innerText) && b.getBoundingClientRect().width > 0);"
             " if (!b) return null; const r = b.getBoundingClientRect(), fr = f.getBoundingClientRect();"
@@ -356,7 +376,7 @@ def pass_challenge(trigger, done, failed=None, timeout=600, idle=25):
         st = hc.state()
         if st and st["open"] and st["left"] > 8:
             try:
-                solve.run()
+                solve.run(deadline=time.time() + st["left"])
             except RuntimeError as e:
                 log("solver: %s" % e)
             time.sleep(3)
@@ -418,13 +438,13 @@ def claim_game(slug, state, deadline):
         mon.install()  # listen to the new checkout iframe before its captcha can start
         text = checkout_text()
         log("%s: checkout: %s" % (slug, text[:150]))
-        if not re.search(r"[¥$€£]\s*0(?:[.,]00)?\b", text) or not re.search(r"free|add it to your library", text, re.I):
+        if not free_checkout(text):
             log("%s: checkout is not free, stopping here" % slug)
             close_checkout()
             return "not-free"
 
         def click_add():
-            r = checkout_button("^Add to library$")
+            r = checkout_button("^Add to library$|^Place Order$")
             if r:
                 br.click_at(r)
             else:
@@ -461,8 +481,12 @@ def claim_game(slug, state, deadline):
 
 
 def browser_ready():
+    """The extension answers AND a page evaluation comes back quickly (a hung content process
+    would otherwise make every later eval block for minutes)."""
     try:
-        return bool(br.call("ping", timeout=5))
+        if not br.call("ping", timeout=5):
+            return False
+        return br.eval_js("return 1", timeout=10) == 1
     except (RuntimeError, OSError):
         return False
 
@@ -516,7 +540,8 @@ def run(slugs, keep, model, minutes):
         state["runs"] = (state.get("runs") + [{"time": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": ok, "results": results}])[-20:]
         # everything settled -> 0; nothing settled and a login block -> 2 (environment);
         # otherwise 1 (some claim failed)
-        code = 0 if ok else (2 if not settled else 1)
+        blocked = any(v == "blocked" for v in results.values())
+        code = 0 if ok else (2 if (not settled and blocked) else 1)
     except Exception as e:
         log("run aborted: %s" % e)
         state["runs"] = (state.get("runs") + [{"time": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": False, "error": str(e)}])[-20:]

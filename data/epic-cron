@@ -35,7 +35,10 @@ case "$status" in
     log_line "Browser is busy. Will retry on the next Cron check."
     exit 0
     ;;
-  124|137) log_line "Scheduled run exceeded its time limit (exit $status, elapsed ${elapsed}s)." ;;
+  124|137)
+    # A hang is the situation most worth recovering from quickly.
+    delay=$((6 * 3600))
+    log_line "Scheduled run exceeded its time limit (exit $status, elapsed ${elapsed}s). Retrying in 6h." ;;
   2)
     # Nothing was claimed: browser, proxy, Cloudflare or login problem. Try again soon.
     delay=$((3 * 3600))

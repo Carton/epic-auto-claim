@@ -6,8 +6,9 @@
 
 The key and model live in the repo-wide data/config.json (gitignored), section "vision":
   {"vision": {"api_key": "sk-...", "base_url": "https://api.openai.com/v1", "model": "gpt-4o"}}
-base_url is optional and defaults to the official OpenAI API, so a compatible relay works too.
-Keep the file 600. The solver calls this only when a challenge is actually on screen.
+base_url is optional and defaults to the official OpenAI API, so a compatible relay works too;
+api_key may also come from the OPENAI_API_KEY environment variable. Keep the file 600. The
+solver calls this only when a challenge is actually on screen.
 """
 import base64
 import json
@@ -24,31 +25,33 @@ DEFAULT_MODEL = "gpt-4o"
 
 
 def config():
-    """{api_key, base_url, model} from vision.json; api_key may come from OPENAI_API_KEY."""
+    """{api_key, base_url, model} from data/config.json; api_key falls back to OPENAI_API_KEY."""
     try:
         cfg = json.load(open(CONFIG))
     except FileNotFoundError:
-        raise RuntimeError("%s is missing; create it with a \"vision\" section: "
+        raise RuntimeError('%s is missing; create it with a "vision" section: '
                            '{"api_key": "sk-...", "base_url": "https://api.openai.com/v1", "model": "gpt-4o"} '
-                           "and chmod 600") % CONFIG from None
+                           "and chmod 600" % CONFIG) from None
     except ValueError as e:
         raise RuntimeError("%s is not valid JSON: %s" % (CONFIG, e)) from None
-    if isinstance(cfg, dict) and "vision" in cfg and isinstance(cfg["vision"], dict):
+    if isinstance(cfg, dict) and isinstance(cfg.get("vision"), dict):
         cfg = cfg["vision"]
-    if not (cfg.get("api_key") if isinstance(cfg, dict) else None) and not os.environ.get("OPENAI_API_KEY"):
-        raise RuntimeError("%s has no vision.api_key (and OPENAI_API_KEY is not set)" % CONFIG)
+    if not isinstance(cfg, dict):
+        raise RuntimeError("%s has no \"vision\" object" % CONFIG)
+    cfg.setdefault("api_key", os.environ.get("OPENAI_API_KEY", ""))
     cfg.setdefault("base_url", DEFAULT_BASE)
     cfg.setdefault("model", DEFAULT_MODEL)
+    if not cfg["api_key"]:
+        raise RuntimeError("%s has no vision.api_key (and OPENAI_API_KEY is not set)" % CONFIG)
     cfg["base_url"] = cfg["base_url"].rstrip("/")
     return cfg
 
 
 def post(body, timeout):
     cfg = config()
-    key = cfg["api_key"] or os.environ.get("OPENAI_API_KEY")
     req = urllib.request.Request(cfg["base_url"] + "/chat/completions", data=json.dumps(body).encode(),
                                  method="POST", headers={"Content-Type": "application/json",
-                                                         "Authorization": "Bearer " + key})
+                                                         "Authorization": "Bearer " + cfg["api_key"]})
     t0 = time.time()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -106,8 +109,7 @@ def ask(model, prompt, images=(), **kw):
 
 def models(timeout=30):
     cfg = config()
-    req = urllib.request.Request(cfg["base_url"] + "/models",
-                                 headers={"Authorization": "Bearer " + (cfg["api_key"] or os.environ.get("OPENAI_API_KEY", ""))})
+    req = urllib.request.Request(cfg["base_url"] + "/models", headers={"Authorization": "Bearer " + cfg["api_key"]})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return [m["id"] for m in json.loads(r.read())["data"]]
 
