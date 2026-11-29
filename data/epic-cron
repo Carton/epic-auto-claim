@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+[ -f data/epic-claim-enabled ] || exit 0
+
+exec 9> data/epic-schedule.lock
+/usr/bin/flock -n 9 || exit 0
+
+state=data/epic-next-run
+log=data/epic-cron.log
+log_line() {
+  printf '[%s] %s\n' "$(date -Is)" "$*" >> "$log"
+}
+now=$(date +%s)
+if [ -f "$state" ]; then
+  read -r next_run < "$state" || next_run=
+  case "$next_run" in
+    ''|*[!0-9]*) log_line "Invalid schedule file: $state"; exit 1 ;;
+  esac
+  [ "$now" -ge "$next_run" ] || exit 0
+fi
+
+# "bridge" = data/bridge/claim.py on the vanilla Firefox profile; the old Playwright "claim"
+# mode cannot get past Cloudflare any more and is kept for reference only.
+mode=bridge
+limit=50m
+log_line "Epic scheduled run started ($mode mode, $limit timeout)."
+status=0
+/usr/bin/timeout --signal=INT --kill-after=15s "$limit" ./data/run-epic "$mode" >> "$log" 2>&1 || status=$?
+elapsed=$(($(date +%s) - now))
+delay=$((22 * 3600))
+case "$status" in
+  75)
+    log_line "Browser is busy. Will retry on the next Cron check."
+    exit 0
+    ;;
+  124|137) log_line "Scheduled run exceeded its time limit (exit $status, elapsed ${elapsed}s)." ;;
+  2)
+    # Nothing was claimed: browser, proxy, Cloudflare or login problem. Try again soon.
+    delay=$((3 * 3600))
+    log_line "Scheduled run could not start properly (exit $status, elapsed ${elapsed}s)." ;;
+  1)
+    # Some claim failed (captcha, checkout). A retry often gets further, so come back sooner.
+    delay=$((6 * 3600))
+    log_line "Scheduled run did not claim everything (exit $status, elapsed ${elapsed}s). Retrying in 6h." ;;
+  *) log_line "Scheduled run finished (exit $status, elapsed ${elapsed}s)." ;;
+esac
+
+jitter=$(shuf -i 0-1800 -n 1)
+next_run=$((now + delay + jitter))
+pending=$(mktemp data/epic-next-run.XXXXXX)
+trap 'rm -f -- "$pending"' EXIT
+printf '%s\n' "$next_run" > "$pending"
+mv -f -- "$pending" "$state"
+log_line "Next scheduled run: $(date -d "@$next_run" -Is). Apply jitter: ${jitter}s."
+exit "$status"

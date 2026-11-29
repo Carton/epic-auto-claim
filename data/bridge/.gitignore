@@ -1,0 +1,6 @@
+# Runtime artifacts and secrets - never commit:
+run/
+claim.log
+state.json
+vision.json
+__pycache__/

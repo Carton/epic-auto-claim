@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "name": "Epic Bridge",
+  "version": "1.0.0",
+  "description": "Local control bridge for a manually driven Firefox profile.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "epic-bridge@local",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": ["tabs", "scripting", "cookies", "nativeMessaging", "<all_urls>"],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  },
+  "content_security_policy": "script-src 'self' 'unsafe-eval'; object-src 'self'"
+}

@@ -1,3 +1,8 @@
 node_modules/
-data/
+# Everything under data/ is runtime state (browser profiles, downloaded runtimes, logs), except
+# the bridge claim flow's sources and the scheduler scripts, which are tracked:
+data/*
+!data/bridge/
+!data/epic-cron
+!data/run-epic
 *.env
