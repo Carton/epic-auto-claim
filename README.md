@@ -46,9 +46,6 @@ cron (every minute) ──▶ data/epic-cron ──▶ data/run-epic bridge ─�
 
 - A small VPS (2 GB RAM is plenty) with Python 3.10+ and Pillow
   (`python3 -m pip install Pillow`).
-- A local proxy the Firefox profile points at — the author runs
-  [Mihomo](https://github.com/MetaCubeX/mihomo) on `127.0.0.1:7890`. Epic is region-priced,
-  so a stable proxy is effectively required.
 - An OpenAI-compatible vision API key. The default model is `gpt-6.1-terra`; a whole claim
   run costs well under one cent of tokens.
 - **The browser runtime is not in this repo.** `data/runtime/` (gitignored) holds a vanilla
@@ -65,6 +62,7 @@ cron (every minute) ──▶ data/epic-cron ──▶ data/run-epic bridge ─�
   holds the logged-in profile. Create it once:
   ```bash
   mkdir -p data/browser-release
+  # Optional — only if your setup must go through an HTTP proxy:
   cat > data/browser-release/user.js <<'EOF'
   user_pref("network.proxy.type", 1);
   user_pref("network.proxy.http", "127.0.0.1");
@@ -73,7 +71,8 @@ cron (every minute) ──▶ data/epic-cron ──▶ data/run-epic bridge ─�
   user_pref("network.proxy.ssl_port", 7890);
   EOF
   ```
-  (adjust to your proxy) — the first `manual-bridge-login` fills in the rest.
+  (point Firefox at your local HTTP proxy, adjusting host and port; without these lines
+  Firefox connects directly) — the first `manual-bridge-login` fills in the rest.
 
 ## Setup
 

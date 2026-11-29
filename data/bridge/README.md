@@ -17,7 +17,8 @@
 
 ## 必须知道的几件事
 
-- **只能这样启动浏览器。** 这个 profile（`data/browser-release`）能过 Cloudflare 的组合是：原生 Firefox 161 + 真实 profile + 本机代理（`127.0.0.1:7890`，写在 profile 的 `user.js` 里；作者用低延迟地区的节点）。用 Playwright、geckodriver 或别的浏览器打开它会触发挑战并失败。
+- **只能这样启动浏览器。** 这个 profile（`data/browser-release`）能过 Cloudflare 的组合是：原生 Firefox 161 + 真实 profile + 本机代理（写在 profile 的 `user.js` 里；作者环境走低延迟地区节点，是否需要取决于出口 IP 与
+  账号区域）。用 Playwright、geckodriver 或别的浏览器打开它会触发挑战并失败。
 - **输入必须是真实鼠标事件**（xdotool）。页面里的 `element.click()` 过不了 hCaptcha 和 Turnstile。
 - **hCaptcha 每个挑战只有 120 秒**，从 `challenge-ready` 起算，分页也算在内。答错会报 `Challenge Retry Failed`，随后页面自动重开一个新挑战；超时（`challenge-expired`）不会自动重开，要重新点触发按钮。
 - **结账单会过期。** `confirm-order` 返回 404 就是 `purchaseToken` 旧了，关掉弹窗重新点 Get 即可。

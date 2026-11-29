@@ -53,7 +53,8 @@ Fork 自 [vogler/free-games-claimer](https://github.com/vogler/free-games-claime
 2. `python3 -m pip install Pillow`（唯一第三方依赖）。
 3. `./data/bridge/build.sh` —— 生成 Firefox autoconfig 与 native-messaging-hosts 注册。
 4. `data/config.json` 填视觉模型 key，`python3 data/bridge/vision.py test` 验证连通。
-5. 准备 profile（`data/browser-release/`，gitignored）：
+5. 准备 profile（`data/browser-release/`，gitignored）。如果需要走代理，把 user.js 指向
+   你的本地 HTTP 代理；不需要代理就跳过这段，Firefox 直连：
    ```bash
    mkdir -p data/browser-release
    cat > data/browser-release/user.js <<'EOF'
@@ -64,7 +65,7 @@ Fork 自 [vogler/free-games-claimer](https://github.com/vogler/free-games-claime
    user_pref("network.proxy.ssl_port", 7890);
    EOF
    ```
-   （按你的代理调整）其余文件首次运行时自动生成。
+   （按你的代理地址和端口调整；不用代理就整段跳过）其余文件首次运行时自动生成。
 6. 首次登录：`ssh -L 16084:127.0.0.1:16084 <vps>`，跑 `./data/run-epic manual-bridge-login`
    （最长等 60 分钟），在 noVNC 里登录一次，脚本检测到后自动收尾并开始领取。
 7. 启用调度：`touch data/epic-claim-enabled`，crontab 加 `* * * * * <repo>/data/epic-cron`。
