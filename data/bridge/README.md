@@ -1,13 +1,13 @@
 # Epic 免费游戏领取（bridge 方案）
 
-不用 WebDriver 驱动原生 Firefox 161，过 Cloudflare 后在商店里走真实购买流程；遇到 hCaptcha 时截图交给 GLM 视觉模型，用 X11 真实鼠标作答。2026-11-27 用它首次领取成功（Bread and Fred：结账 + hCaptcha；Firestone：点 Get 直接领取）。
+不用 WebDriver 驱动原生 Firefox 161，过 Cloudflare 后在商店里走真实购买流程；遇到 hCaptcha 时截图交给视觉模型 API（OpenAI 兼容接口，`vision.json` 配置），用 X11 真实鼠标作答。2026-11-27 用它首次领取成功（Bread and Fred：结账 + hCaptcha；Firestone：点 Get 直接领取）。
 
 ## 文件
 
 | 文件 | 作用 |
 | --- | --- |
 | `claim.py` | 领取脚本，定时任务的入口（`data/run-epic bridge`）。流程：启动浏览器 → 确认登录 → 取本周 `FREE NOW` 列表 → 逐个打开商品页 → 已在库则跳过 → 点 Get → 有验证码就解 → 核对结账为 0 元 → Add to library → 有验证码就解 → 核实 In Library。 |
-| `solve.py`、`glm.py` | hCaptcha 解题：弹窗截图叠百分比网格，发给 GLM 视觉模型（默认 `glm-5.4`），返回目标外接框，换算成页面坐标后真实点击/拖拽。 |
+| `solve.py`、`vision.py` | hCaptcha 解题：弹窗截图叠百分比网格，发给视觉模型，返回目标外接框，换算成页面坐标后真实点击/拖拽。模型和 key 在 `vision.json`。 |
 | `mon.py` | 页面内监视：监听 hCaptcha 和结账发给页面的 postMessage，判断验证码是打开、通过、过期还是失败。 |
 | `br.py` | 桥接客户端：启动/关闭 Xvfb(`:84`) 和 Firefox、导航、求值、按文字找元素、真实点击、截图。 |
 | `ext/`、`host.py`、`build.sh` | Firefox 扩展 "Epic Bridge" 及其原生消息宿主。扩展由 Firefox 安装目录里的 autoconfig（`defaults/pref/autoconfig.js`、`epic-bridge.cfg`）在每次启动时以临时扩展加载；`build.sh` 写 `~/.mozilla/native-messaging-hosts/epic_bridge.json`。 |
@@ -23,7 +23,7 @@
 - **结账单会过期。** `confirm-order` 返回 404 就是 `purchaseToken` 旧了，关掉弹窗重新点 Get 即可。
 - 本体免费的游戏（如 Firestone）点 Get 走 `quick-purchase`，不弹结账也不弹验证码。
 - **登录会自愈。** 只要一年期的 `REFRESH_EPIC_EG1` 或 "记住登录" 的 `EPIC_SSO_RM` 还有效，页面加载时会自动续出会话。万一页面停在未登录视图，`claim.py` 会走 "Sign in → Confirm Your Account → 点账户卡片"（不需要密码）。两者都失败才需要人工登录。
-- 解题用 GLM coding plan 的额度：`glm.py` 读取 `~/.config/glm/config.yaml` 里的 key。只在真的出现验证码时才会调用。
+- 解题用 `vision.json` 里配置的视觉模型 API（OpenAI 兼容格式；`./vision.py test` 验证连通）。只在真的出现验证码时才会调用，key 文件永不入库（已在 `data/bridge/.gitignore` 里）。
 
 ## 运维
 

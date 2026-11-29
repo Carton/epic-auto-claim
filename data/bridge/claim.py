@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claim the week's free Epic games with the bridge-driven Firefox (br.py) and the GLM solver.
+"""Claim the week's free Epic games with the bridge-driven Firefox (br.py) and the vision solver.
 
   claim.py                    claim every "FREE NOW" game of the week
   claim.py SLUG|URL ...       only these games

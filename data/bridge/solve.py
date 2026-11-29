@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hCaptcha solver for the store's checkout challenge: screenshot -> GLM vision -> real mouse.
+"""hCaptcha solver for the store's checkout challenge: screenshot -> vision model -> real mouse.
 
   solve.py shot                 capture the open challenge (popup + a burst of frames), archive it
   solve.py ask [--model M] [--no-frames] SHOT   ask the model about an archived shot
@@ -23,7 +23,7 @@ from collections import Counter
 from PIL import Image, ImageDraw
 
 import br
-import glm
+import vision
 import hc
 
 POPUP = (370, 118, 910, 708)  # viewport rect of the challenge popup
@@ -31,7 +31,7 @@ PICTURE = (400, 263, 880, 593)  # viewport rect of the puzzle picture inside it
 SHOTS = os.path.join(br.RUN, "shots")
 BIG = (1080, 1180)  # popup at 2x for the still image
 SMALL = (720, 787)  # popup at 1.33x for the frames
-MODEL = "glm-5.4"  # fast enough for the 120s challenge limit and the best reader of the GLM vision models
+MODEL = None  # the model comes from vision.json (set there; gpt-4o by default)
 ANIMATED = re.compile(r"egg|changes|turns into|turns to|transform|moves|animated|rotate|different one", re.I)
 
 PROMPT = """You solve hCaptcha visual puzzles. Every image shows the same challenge popup with a percentage grid: thin red lines and numbers give x and y as a PERCENTAGE of the picture width and height, from 0 at the left/top edge to 100 at the right/bottom edge.
@@ -170,7 +170,7 @@ def check(answer):
     return None
 
 
-def ask(shot, model="glm-5.4", with_frames=False, thinking=False, tries=3):
+def ask(shot, model=None, with_frames=False, tries=3):
     files = [os.path.join(shot, "g0.png")]
     note = ""
     if with_frames:
@@ -180,7 +180,7 @@ def ask(shot, model="glm-5.4", with_frames=False, thinking=False, tries=3):
     messages = [{"role": "user", "content": [{"type": "text", "text": PROMPT.format(frames=note)}]}]
     last = None
     for _ in range(tries):
-        text, dt = glm.chat(model, files, messages, thinking=thinking)
+        text, dt = vision.chat(model, files, messages)
         files = []
         try:
             answer = parse(text)
@@ -256,15 +256,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["shot", "ask", "run"])
     ap.add_argument("shot", nargs="?")
-    ap.add_argument("--model", default="glm-5.4")
+    ap.add_argument("--model", default=None, help="override the model from vision.json")
     ap.add_argument("--frames", action="store_true")
-    ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--dry", action="store_true")
     a = ap.parse_args()
     if a.cmd == "shot":
         print(shoot())
     elif a.cmd == "ask":
-        answer, dt = ask(a.shot, a.model, a.frames, a.thinking)
+        answer, dt = ask(a.shot, a.model, a.frames)
         print("%.1fs" % dt, json.dumps(answer, ensure_ascii=False, indent=1))
     else:
         run(a.model, a.dry)
