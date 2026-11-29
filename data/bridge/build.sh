@@ -4,14 +4,6 @@
 set -eu
 bridge=$(cd "$(dirname "$0")" && pwd)
 firefox="$bridge/../runtime/firefox-release/current"
-python3 -I - "$bridge" <<'PY'
-import os, sys, zipfile
-bridge = sys.argv[1]
-src = os.path.join(bridge, "ext")
-with zipfile.ZipFile(os.path.join(bridge, "epic-bridge.xpi"), "w", zipfile.ZIP_DEFLATED) as z:
-    for name in sorted(os.listdir(src)):
-        z.write(os.path.join(src, name), name)
-PY
 umask 077
 mkdir -p "$HOME/.mozilla/native-messaging-hosts"
 cat > "$HOME/.mozilla/native-messaging-hosts/epic_bridge.json" <<JSON
@@ -63,4 +55,4 @@ cat > "$firefox/epic-bridge.cfg" <<EOF
   }, "final-ui-startup");
 })();
 EOF
-echo "built $bridge/epic-bridge.xpi and the autoconfig in $firefox"
+echo "built the autoconfig in $firefox and registered the native messaging host"

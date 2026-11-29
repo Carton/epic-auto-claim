@@ -1,6 +1,7 @@
 # Runtime artifacts never commit. Secrets and settings live in data/config.json,
 # which is outside this directory and ignored by the repo-wide data/* rule.
 run/
+epic-bridge.xpi
 claim.log
 state.json
 state.json.tmp
