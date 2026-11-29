@@ -89,26 +89,28 @@ def score(answer, case):
     items = [i.get("box") for i in answer.get("items") or [] if isinstance(i, dict)]
     drags = [d for d in answer.get("drags") or [] if isinstance(d, dict)]
     pieces = case[3]
-    if drags:  # drag cases: piece i must go from its tray slot to truth target i, pairwise
+    fail = [(w, False) for w, _ in truth]
+    if pieces:  # drag case: drags only, piece i from tray slot i to truth target i, pairwise
+        if items or not drags or len(drags) != len(pieces) or len(drags) != len(truth):
+            return fail, [d.get("to_box") for d in drags]
         hits = []
-        if len(drags) != len(pieces) or len(drags) != len(truth):
-            hits = [(w, False) for w, _ in truth]
-        else:
-            for (piece, cx, cy), (what, box) in zip(pieces, truth):
-                px, py = popup_frac(cx, cy)
-                x1, y1 = popup_frac(*box[:2]); x2, y2 = popup_frac(*box[2:])
-                b = drags[len(hits)]
-                ok = (isinstance(b.get("from_box"), list) and len(b["from_box"]) == 4 and
-                      abs((b["from_box"][0] + b["from_box"][2]) / 2 - px) < 8 and
-                      abs((b["from_box"][1] + b["from_box"][3]) / 2 - py) < 8 and
-                      isinstance(b.get("to_box"), list) and len(b["to_box"]) == 4 and
-                      x1 - 2 <= (b["to_box"][0] + b["to_box"][2]) / 2 <= x2 + 2 and
-                      y1 - 2 <= (b["to_box"][1] + b["to_box"][3]) / 2 <= y2 + 2)
-                hits.append((what, ok))
+        for idx, ((piece, cx, cy), (what, box)) in enumerate(zip(pieces, truth)):
+            px, py = popup_frac(cx, cy)
+            x1, y1 = popup_frac(*box[:2]); x2, y2 = popup_frac(*box[2:])
+            b = drags[idx]
+            ok = (isinstance(b.get("from_box"), list) and len(b["from_box"]) == 4 and
+                  abs((b["from_box"][0] + b["from_box"][2]) / 2 - px) < 8 and
+                  abs((b["from_box"][1] + b["from_box"][3]) / 2 - py) < 8 and
+                  isinstance(b.get("to_box"), list) and len(b["to_box"]) == 4 and
+                  x1 - 2 <= (b["to_box"][0] + b["to_box"][2]) / 2 <= x2 + 2 and
+                  y1 - 2 <= (b["to_box"][1] + b["to_box"][3]) / 2 <= y2 + 2)
+            hits.append((what, ok))
         return hits, [d.get("to_box") for d in drags]
+    if drags:  # click case: mixed-in drags are an extra action and fail
+        return fail, []
     targets = items
-    if len(targets) != len(truth):  # click cases: extra or missing clicks fail
-        return [(w, False) for w, _ in truth], targets
+    if len(targets) != len(truth):  # extra or missing clicks fail
+        return fail, targets
     hits, used = [], [False] * len(targets)
     for what, (fx1, fy1, fx2, fy2) in truth:
         x1, y1 = popup_frac(fx1, fy1); x2, y2 = popup_frac(fx2, fy2)

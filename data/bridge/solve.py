@@ -226,10 +226,12 @@ def ask(shot, model=None, with_frames=False, tries=3, deadline=None):
 
 
 def act(answer, dry=False, deadline=None):
+    """Run the actions; returns False when it had to stop early (an incomplete answer must not
+    be submitted)."""
     for d in answer.get("drags") or []:
         if deadline is not None and time.time() > deadline - 1:
             print("out of time before acting; stopping mid-answer")
-            return
+            return False
         a, b = to_viewport(centre(d["from_box"])), to_viewport(centre(d["to_box"]))
         print("drag %s -> %s  (%s)" % (fmt(a), fmt(b), d.get("what")))
         if not dry:
@@ -238,11 +240,12 @@ def act(answer, dry=False, deadline=None):
     for item in answer.get("items") or []:
         if deadline is not None and time.time() > deadline - 1:
             print("out of time before acting; stopping mid-answer")
-            return
+            return False
         c = to_viewport(centre(item["box"]))
         print("click %s  (%s)" % (fmt(c), item.get("what")))
         if not dry:
             hc.click([c[0], c[1]])
+    return True
 
 
 def fmt(p):
@@ -267,7 +270,8 @@ def solve_page(model=None, dry=False, min_conf=0.6, deadline=None, key0=None):
     if not dry and not (st and st["open"] and st["left"] > 2 and (key0 is None or st.get("key") == key0)):
         print("challenge replaced or gone before the answer could be used (%s); not clicking" % (st and st["why"]))
         return None
-    act(answer, dry, deadline)
+    if not act(answer, dry, deadline):
+        return None
     return answer
 
 
@@ -282,10 +286,18 @@ def run(model=None, dry=False, pages=5, deadline=None):
         if deadline is not None and deadline - time.time() < 25:
             print("out of time before another page can be solved (%.0fs left)" % (deadline - time.time()))
             return
-        answer = solve_page(model, dry, deadline=deadline, key0=st.get("key"))
+        key0 = st.get("key")
+        answer = solve_page(model, dry, deadline=deadline, key0=key0)
         if dry:
             return
         if answer is None:
+            return
+        st = hc.state()
+        if deadline is not None and time.time() > deadline - 1:
+            print("out of time before submitting; not pressing the action button")
+            return
+        if not (st and st["open"] and (key0 is None or st.get("key") == key0)):
+            print("challenge no longer the same; not submitting")
             return
         time.sleep(0.4)
         hc.click(list(hc.BUTTON))
