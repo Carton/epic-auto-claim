@@ -23,6 +23,9 @@ sys.path.insert(0, BR)
 import solve  # noqa: E402  (prompt, grid, parse, check)
 
 HERE = os.path.join(BR, "run", "captcha-testset")
+if not os.path.isdir(HERE):
+    raise SystemExit("the regression set %s is not on this machine (it is not part of the "
+                     "repo); record challenges with solve.py shot and adjudicate them first" % HERE)
 POPUP = (520, 570)          # the production popup size
 PIC = (20, 150, 500, 480)   # where the challenge image sits inside it
 TEAL = (30, 10, 490, 120)

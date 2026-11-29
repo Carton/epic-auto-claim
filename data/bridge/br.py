@@ -26,8 +26,8 @@ import time
 BRIDGE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(os.path.dirname(BRIDGE))
 RUNTIME = os.path.join(REPO, "data", "runtime")
-LINUX = os.path.join(RUNTIME, "linux")
-FIREFOX = os.path.join(RUNTIME, "firefox-release", "current", "firefox")
+LINUX = os.environ.get("EPIC_RUNTIME") or os.path.join(RUNTIME, "linux")
+FIREFOX = os.environ.get("EPIC_FIREFOX") or os.path.join(RUNTIME, "firefox-release", "current", "firefox")
 PROFILE = os.path.join(REPO, "data", "browser-release")
 RUN = os.environ.get("EPIC_BRIDGE_RUN") or os.path.join(BRIDGE, "run")
 SOCK = os.path.join(RUN, "bridge.sock")
@@ -123,10 +123,15 @@ def start_display():
     os.makedirs(RUN, mode=0o700, exist_ok=True)
     open(XAUTHORITY, "w").close()
     cookie = subprocess.check_output(["mcookie"]).decode().strip()
-    subprocess.run(["xauth", "-q", "-f", XAUTHORITY], input=("add %s . %s\n" % (DISPLAY, cookie)).encode(), check=True)
+    subprocess.run(["xauth", "-q", "-f", XAUTHORITY], input=("add %s . %s\n" % (DISPLAY, cookie)).encode(),
+                   check=True, env=firefox_env())
     env = firefox_env()
     env["FGC_XKB_BIN"] = "%s/usr/bin" % LINUX
-    env["LD_PRELOAD"] = os.path.join(RUNTIME, "xvfb-xkb-path.so")
+    # The extracted package tree needs this preload because its Xvfb looks for XKB data in a
+    # path that does not exist there; a system-wide Xvfb does not.
+    preload = os.path.join(RUNTIME, "xvfb-xkb-path.so")
+    if os.path.exists(preload):
+        env["LD_PRELOAD"] = preload
     proc = subprocess.Popen(["%s/usr/bin/Xvfb" % LINUX, DISPLAY, "-auth", XAUTHORITY, "-screen", "0", "1280x900x24",
                              "-nolisten", "tcp", "-noreset"], env=env, stdin=subprocess.DEVNULL,
                             stdout=open(os.path.join(RUN, "xvfb.log"), "w"), stderr=subprocess.STDOUT, start_new_session=True)

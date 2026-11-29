@@ -58,7 +58,13 @@ def main():
                                        "-unixsock", sock, "-passwdfile", password, "-forever"],
                                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       start_new_session=True))
-        procs.append(subprocess.Popen(["websockify", "--web", os.path.join(br.LINUX, "usr/share/novnc"),
+        novnc = os.path.join(br.LINUX, "usr/share/novnc")
+        if not os.path.isdir(novnc):
+            novnc = "/usr/share/novnc"  # a system install of the novnc package
+        py = env.get("PYTHONPATH", "")
+        if os.path.isdir(os.path.join(br.LINUX, "usr/lib/python3/dist-packages")):
+            env["PYTHONPATH"] = os.path.join(br.LINUX, "usr/lib/python3/dist-packages") + (os.pathsep + py if py else "")
+        procs.append(subprocess.Popen(["websockify", "--web", novnc,
                                        "--unix-target", sock, "127.0.0.1:%d" % NOVNC_PORT],
                                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       start_new_session=True))
@@ -83,7 +89,7 @@ def main():
                 log("store reports logged-in; closing this session and claiming")
                 return 0
             if time.time() > deadline:
-                log("no logged-in session within %d minutes" % WAIT_SECONDS // 60)
+                log("no logged-in session within %d minutes" % (WAIT_SECONDS // 60))
                 return 1
             time.sleep(5)
     finally:

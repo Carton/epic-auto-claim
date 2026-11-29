@@ -14,7 +14,7 @@ Forked from [vogler/free-games-claimer](https://github.com/vogler/free-games-cla
 stopped getting past Cloudflare, so it was replaced by the bridge approach above. The other
 platform claimers, the Docker/CI setup and the whole Node dependency stack are gone — what
 remains is a handful of dependency-free Python files (stdlib only), a small Firefox extension
-and two scheduler scripts.
+and two scheduler scripts. The Python code's only third-party dependency is Pillow.
 
 **Status:** in daily use on its author's VPS since 2026-11-27; the first fully unattended
 claims succeeded that day. Expect hCaptcha to rotate its puzzle types now and then — the
@@ -44,18 +44,35 @@ cron (every minute) ──▶ data/epic-cron ──▶ data/run-epic bridge ─�
 
 ## Requirements
 
-- A small VPS (2 GB RAM is plenty) with Python 3.10+.
+- A small VPS (2 GB RAM is plenty) with Python 3.10+ and Pillow
+  (`python3 -m pip install Pillow`).
 - A local proxy the Firefox profile points at — the author runs
   [Mihomo](https://github.com/MetaCubeX/mihomo) on `127.0.0.1:7890`. Epic is region-priced,
   so a stable proxy is effectively required.
 - An OpenAI-compatible vision API key. The default model is `gpt-6.1-terra`; a whole claim
   run costs well under one cent of tokens.
 - **The browser runtime is not in this repo.** `data/runtime/` (gitignored) holds a vanilla
-  Firefox build and the X11 tools the bridge needs (Xvfb, x11vnc, websockify, xdotool, …) as
-  an extracted package tree, so nothing is installed system-wide. Copy it from an existing
-  machine, or assemble it yourself: `apt-get download xvfb x11vnc websockify xdotool xauth`
-  plus an official Firefox tarball, extracted under `data/runtime/linux` and
-  `data/runtime/firefox-release/current`.
+  Firefox build and the X11 tools the bridge needs (Xvfb, x11vnc, websockify + the noVNC
+  assets, xdotool, …) as an extracted package tree, so nothing is installed system-wide.
+  Three ways to get it: copy `data/runtime/` from a machine that already runs this; install
+  the packages system-wide (`apt install xvfb x11vnc websockify novnc xdotool` plus an
+  official Firefox tarball) and point the scripts at them via the `EPIC_RUNTIME`,
+  `EPIC_FIREFOX` and `EPIC_DISPLAY` environment variables (see `data/bridge/br.py`); or
+  extract the .debs into the same tree layout (that is the author's tree — it needs the
+  bundled `xvfb-xkb-path.so` preload, which `br.py` enables automatically when present).
+- **The Firefox profile is not in this repo either.** `data/browser-release/` (gitignored)
+  holds the logged-in profile. Create it once:
+  ```bash
+  mkdir -p data/browser-release
+  cat > data/browser-release/user.js <<'EOF'
+  user_pref("network.proxy.type", 1);
+  user_pref("network.proxy.http", "127.0.0.1");
+  user_pref("network.proxy.http_port", 7890);
+  user_pref("network.proxy.ssl", "127.0.0.1");
+  user_pref("network.proxy.ssl_port", 7890);
+  EOF
+  ```
+  (adjust to your proxy) — the first `manual-bridge-login` fills in the rest.
 
 ## Setup
 
@@ -103,6 +120,16 @@ crontab -e
 - **Deep-dive docs** (file reference, hard constraints, debugging tricks):
   [data/bridge/README.md](data/bridge/README.md) — Chinese.
 
+## Known constraints
+
+The solver reads screenshots of a fixed Xvfb layout (1280×900, display `:84`,
+`EPIC_DISPLAY` overridable) and the noVNC port is fixed at 16084; the popup coordinates in
+`data/bridge/solve.py` are tied to Epic's current popup design and may need updating when
+Epic redesigns. hCaptcha rotates puzzle types — when a new type shows up repeatedly, extend
+the prompt and the regression set instead of trusting a single model.
+
 ## License
 
-AGPL-3.0, inherited from the upstream project — see [LICENSE](LICENSE).
+AGPL-3.0, inherited from the upstream project — see [LICENSE](LICENSE). This fork is
+modified relative to upstream (by Carton, 2026); the changes are the git history of this
+repository.

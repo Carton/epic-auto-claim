@@ -17,20 +17,20 @@
 
 ## 必须知道的几件事
 
-- **只能这样启动浏览器。** 这个 profile（`data/browser-release`）能过 Cloudflare 的组合是：原生 Firefox 161 + 真实 profile + Mihomo 香港代理（`127.0.0.1:7890`，写在 profile 的 `user.js` 里）。用 Playwright、geckodriver 或别的浏览器打开它会触发挑战并失败。
+- **只能这样启动浏览器。** 这个 profile（`data/browser-release`）能过 Cloudflare 的组合是：原生 Firefox 161 + 真实 profile + 本机代理（`127.0.0.1:7890`，写在 profile 的 `user.js` 里；作者用低延迟地区的节点）。用 Playwright、geckodriver 或别的浏览器打开它会触发挑战并失败。
 - **输入必须是真实鼠标事件**（xdotool）。页面里的 `element.click()` 过不了 hCaptcha 和 Turnstile。
 - **hCaptcha 每个挑战只有 120 秒**，从 `challenge-ready` 起算，分页也算在内。答错会报 `Challenge Retry Failed`，随后页面自动重开一个新挑战；超时（`challenge-expired`）不会自动重开，要重新点触发按钮。
 - **结账单会过期。** `confirm-order` 返回 404 就是 `purchaseToken` 旧了，关掉弹窗重新点 Get 即可。
 - 本体免费的游戏（如 Firestone）点 Get 走 `quick-purchase`，不弹结账也不弹验证码。
 - **登录会自愈。** 只要一年期的 `REFRESH_EPIC_EG1` 或 "记住登录" 的 `EPIC_SSO_RM` 还有效，页面加载时会自动续出会话。万一页面停在未登录视图，`claim.py` 会走 "Sign in → Confirm Your Account → 点账户卡片"（不需要密码）。两者都失败才需要人工登录。
 - 解题用 `data/config.json`（0600，已被 `data/*` 规则整体忽略）里 `vision` 段配置的视觉模型 API（OpenAI 兼容格式；`./vision.py test` 验证连通）。只在真的出现验证码时才会调用，key 永不入库。
-- **模型选型**：默认 `gpt-6.1-terra`（`data/config.json` 的 `vision.model`）。真实历史挑战图上的实测（`./eval_models.py [MODEL…]`，测试集在 `run/captcha-testset/`，从 Firefox 缓存恢复并逐项人工裁定基准）：gpt-4o 3/7，gpt-6-luna 7/7 但 3–20 秒，gpt-6.1-terra 7/7 且 3–5 秒，gpt-6.2-sol 7/7（3.4–4.7 秒，输入价 $2/M 是 terra $1/M 的两倍），gpt-6.2-astra 7/7（$8/M）；没有 gpt-6.2-terra 这个型号，terra 是 6.1 代。terra 最便宜且最快，对 120 秒挑战时限余量最大。
+- **模型选型**：默认 `gpt-6.1-terra`（`data/config.json` 的 `vision.model`）。真实历史挑战图上的严格逐对评分（`./eval_models.py [MODEL…]`，题集在 `run/captcha-testset/`，从 Firefox 缓存恢复、逐项人工裁定基准，**不入库**，多余动作/拖错起点都会 FAIL）：gpt-4o 1/7，gpt-6.1-terra 7/7（3.1–5.5 秒）；gpt-6-luna、gpt-6.2-sol（$2/M，terra 的两倍）、gpt-6.2-astra（$8/M）在宽松评分下全对但更慢或更贵；没有 gpt-6.2-terra 这个型号，terra 是 6.1 代。terra 最便宜且最快，对 120 秒挑战时限余量最大。
 
 ## 运维
 
 - **定时任务**：cron 每分钟调 `data/epic-cron`，开关是文件 `data/epic-claim-enabled`（创建即启用，删除即暂停），间隔 22 小时 + 0–30 分钟随机。调度日志在 `data/epic-cron.log`，领取日志在 `data/bridge/claim.log`。
 - **手动跑一次**：`./data/run-epic bridge`。只看状态不领取：`python3 data/bridge/claim.py --list`。只领指定游戏：`python3 data/bridge/claim.py <slug>`。
-- **人工登录或旁观**：`./data/run-epic manual-bridge-login` 会在同一个 profile 上开浏览器并提供 noVNC（`127.0.0.1:16084`，密码在 `data/epic-vnc-bridge-password`），45 分钟后自动结束。本地执行 `ssh -L 16084:127.0.0.1:16084 <vps>` 后访问 `http://127.0.0.1:16084/vnc.html`。它和自动领取共用锁 `data/epic-release.lock`，不会同时运行。
+- **人工登录或旁观**：`./data/run-epic manual-bridge-login` 会在同一个 profile 上开浏览器并提供 noVNC（`127.0.0.1:16084`，密码在 `data/epic-vnc-bridge-password`），最长等 60 分钟，检测到登录成功后自动收尾并立即领取一次。本地执行 `ssh -L 16084:127.0.0.1:16084 <vps>` 后访问 `http://127.0.0.1:16084/vnc.html`。它和自动领取共用锁 `data/epic-release.lock`，不会同时运行。
 - **通知**：如果存在可执行的 `data/bridge/notify.sh`，每次运行结束会用两个参数调用它（标题、正文）。
 - 退出码：`0` 全部目标游戏都已在库；`1` 有游戏没领到（或整体超时）；`2` 没能开始（浏览器、代理、Cloudflare、登录被阻塞）。`epic-cron` 对 `2` 在 3 小时后重试，`1` 和超时（50 分钟被杀）在 6 小时后重试，其余情况按 22 小时排期。
 - 扩展的加载依赖 Firefox 安装目录里的 autoconfig 两个文件，`./build.sh` 会（重新）生成它们，新环境装完 runtime 后执行一次即可。
