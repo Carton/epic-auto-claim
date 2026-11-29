@@ -59,7 +59,8 @@ cron (every minute) ──▶ data/epic-cron ──▶ data/run-epic bridge ─�
   official Firefox tarball) and point the scripts at them via the `EPIC_RUNTIME`,
   `EPIC_FIREFOX` and `EPIC_DISPLAY` environment variables (see `data/bridge/br.py`); or
   extract the .debs into the same tree layout (that is the author's tree — it needs the
-  bundled `xvfb-xkb-path.so` preload, which `br.py` enables automatically when present).
+  bundled `xvfb-xkb-path.so` preload, which `br.py` enables automatically when present; the
+  shim's source is `data/bridge/xvfb-xkb-path.c` and `build.sh` rebuilds it when missing).
 - **The Firefox profile is not in this repo either.** `data/browser-release/` (gitignored)
   holds the logged-in profile. Create it once:
   ```bash

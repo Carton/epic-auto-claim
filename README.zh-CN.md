@@ -48,7 +48,8 @@ Fork 自 [vogler/free-games-claimer](https://github.com/vogler/free-games-claime
    `apt install xvfb x11vnc websockify novnc xdotool` + 官方 Firefox tarball，用
    `EPIC_RUNTIME`、`EPIC_FIREFOX`、`EPIC_DISPLAY` 环境变量指路（见 `data/bridge/br.py`）；
    或按相同目录布局解包 .deb（作者即此方式，需要 `data/runtime/xvfb-xkb-path.so` 这个
-   preload，`br.py` 在文件存在时自动启用）。
+   preload，`br.py` 在文件存在时自动启用；shim 源码在 `data/bridge/xvfb-xkb-path.c`，缺失
+   时 `build.sh` 会自动重编）。
 2. `python3 -m pip install Pillow`（唯一第三方依赖）。
 3. `./data/bridge/build.sh` —— 生成 Firefox autoconfig 与 native-messaging-hosts 注册。
 4. `data/config.json` 填视觉模型 key，`python3 data/bridge/vision.py test` 验证连通。
