@@ -35,6 +35,7 @@ def logged_in():
 
 def main():
     repo = br.REPO
+    os.makedirs(os.path.join(repo, "data", "runtime"), exist_ok=True)
     login_dir = tempfile.mkdtemp(prefix="login.", dir=os.path.join(repo, "data", "runtime"))
     procs = []
     started_browser = br.firefox_pid() is None

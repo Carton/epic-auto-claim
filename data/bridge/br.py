@@ -145,6 +145,9 @@ def start_display():
 
 def launch(url=None, profile=PROFILE, wait=True):
     """Start the browser detached. The caller holds the profile lock."""
+    if not os.path.exists(FIREFOX):
+        raise RuntimeError("Firefox binary not found at %s - provision "
+                           "data/runtime/firefox-release or set EPIC_FIREFOX" % FIREFOX)
     os.makedirs(RUN, mode=0o700, exist_ok=True)
     if firefox_pids():
         raise RuntimeError("Firefox is already running on this profile")

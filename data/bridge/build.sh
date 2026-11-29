@@ -11,7 +11,9 @@ if [[ -n ${EPIC_FIREFOX:-} ]]; then
 elif [[ -x "$bridge/../runtime/firefox-release/current/firefox" ]]; then
   firefox_dir="$bridge/../runtime/firefox-release/current"
 else
-  firefox_dir=$(cd "$(dirname "$(command -v firefox)")/.." && pwd)
+  printf 'No Firefox found: provision data/runtime/firefox-release or point EPIC_FIREFOX at\n' >&2
+  printf 'your firefox binary (e.g. EPIC_FIREFOX=/usr/lib/firefox/firefox ./data/bridge/build.sh).\n' >&2
+  exit 1
 fi
 umask 077
 mkdir -p "$HOME/.mozilla/native-messaging-hosts"

@@ -13,8 +13,8 @@ Forked from [vogler/free-games-claimer](https://github.com/vogler/free-games-cla
 (AGPL-3.0). This fork keeps only the Epic flow: upstream's Playwright-based claimer had
 stopped getting past Cloudflare, so it was replaced by the bridge approach above. The other
 platform claimers, the Docker/CI setup and the whole Node dependency stack are gone — what
-remains is a handful of dependency-free Python files (stdlib only), a small Firefox extension
-and two scheduler scripts. The Python code's only third-party dependency is Pillow.
+remains is a handful of Python files (their only third-party dependency is Pillow), a small
+Firefox extension and two scheduler scripts.
 
 **Status:** in daily use on its author's VPS since 2026-11-27; the first fully unattended
 claims succeeded that day. Expect hCaptcha to rotate its puzzle types now and then — the
