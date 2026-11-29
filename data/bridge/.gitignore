@@ -1,6 +1,6 @@
-# Runtime artifacts and secrets - never commit:
+# Runtime artifacts never commit. Secrets and settings live in data/config.json,
+# which is outside this directory and ignored by the repo-wide data/* rule.
 run/
 claim.log
 state.json
-vision.json
 __pycache__/

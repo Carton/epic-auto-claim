@@ -4,10 +4,10 @@
   vision.py test [IMAGE]     one round trip to verify the key, model and image input
   vision.py models           list the model ids the key can use
 
-The key and model come from vision.json next to this script (never committed):
-  {"api_key": "sk-...", "base_url": "https://api.openai.com/v1", "model": "gpt-4o"}
+The key and model live in the repo-wide data/config.json (gitignored), section "vision":
+  {"vision": {"api_key": "sk-...", "base_url": "https://api.openai.com/v1", "model": "gpt-4o"}}
 base_url is optional and defaults to the official OpenAI API, so a compatible relay works too.
-chmod 600 the file. The solver calls this only when a challenge is actually on screen.
+Keep the file 600. The solver calls this only when a challenge is actually on screen.
 """
 import base64
 import json
@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-CONFIG = os.path.join(HERE, "vision.json")
+CONFIG = os.path.join(HERE, "..", "config.json")
 DEFAULT_BASE = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o"
 
@@ -28,13 +28,15 @@ def config():
     try:
         cfg = json.load(open(CONFIG))
     except FileNotFoundError:
-        raise RuntimeError("vision.json is missing next to vision.py; create it with "
+        raise RuntimeError("%s is missing; create it with a \"vision\" section: "
                            '{"api_key": "sk-...", "base_url": "https://api.openai.com/v1", "model": "gpt-4o"} '
-                           "and chmod 600") from None
+                           "and chmod 600") % CONFIG from None
     except ValueError as e:
-        raise RuntimeError("vision.json is not valid JSON: %s" % e) from None
+        raise RuntimeError("%s is not valid JSON: %s" % (CONFIG, e)) from None
+    if isinstance(cfg, dict) and "vision" in cfg and isinstance(cfg["vision"], dict):
+        cfg = cfg["vision"]
     if not (cfg.get("api_key") if isinstance(cfg, dict) else None) and not os.environ.get("OPENAI_API_KEY"):
-        raise RuntimeError("vision.json has no api_key (and OPENAI_API_KEY is not set)")
+        raise RuntimeError("%s has no vision.api_key (and OPENAI_API_KEY is not set)" % CONFIG)
     cfg.setdefault("base_url", DEFAULT_BASE)
     cfg.setdefault("model", DEFAULT_MODEL)
     cfg["base_url"] = cfg["base_url"].rstrip("/")
@@ -57,7 +59,7 @@ def post(body, timeout):
         raise RuntimeError("vision API unreachable: %s" % e.reason) from None
 
 
-def chat(model, images, messages, timeout=150, max_tokens=2000, json_mode=True):
+def chat(model, images, messages, timeout=150, max_tokens=4000, json_mode=True):
     """Send a conversation; `images` (file paths) go in front of the first message.
 
     Returns (text, seconds). Two API quirks are retried once: models without json mode lose the
