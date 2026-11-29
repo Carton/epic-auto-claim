@@ -1,46 +1,108 @@
 # epic-auto-claim
 
-在无头 VPS 上自动领取 Epic Games Store 每周免费游戏：原生 Firefox 由本地扩展桥接驱动、真实
-X11 鼠标输入、hCaptcha 截图交给视觉模型作答——以此通过 Cloudflare 和验证码，全程无人值守。
+[中文说明](README.zh-CN.md)
 
-Fork 自 [vogler/free-games-claimer](https://github.com/vogler/free-games-claimer)（AGPL-3.0）。
-原 Playwright 方案始终过不了 Cloudflare，其它平台的 claimer 未被使用，均已移除；现方案见
-`data/bridge/`（2026-11 首次自动领取成功并持续运行）。
+Automatically claims **Epic Games Store's weekly free games** on a headless VPS — no human
+interaction after the first login. A vanilla Firefox is driven through a local extension
+bridge (no WebDriver, so `navigator.webdriver` stays false), every click is a real X11 mouse
+event, so Cloudflare lets the browser through, and the hCaptcha puzzles Epic throws in are
+solved by sending grid-overlaid screenshots to a vision model and clicking the boxes it
+returns.
 
-## 工作方式
+Forked from [vogler/free-games-claimer](https://github.com/vogler/free-games-claimer)
+(AGPL-3.0). This fork keeps only the Epic flow: upstream's Playwright-based claimer had
+stopped getting past Cloudflare, so it was replaced by the bridge approach above. The other
+platform claimers, the Docker/CI setup and the whole Node dependency stack are gone — what
+remains is a handful of dependency-free Python files (stdlib only), a small Firefox extension
+and two scheduler scripts.
 
-- **调度**：cron 每分钟调 `data/epic-cron`，按 `data/epic-next-run` 每 **22 小时 + 随机抖动**
-  执行一次 `data/run-epic bridge`（超时 50 分钟）。退出码 2（浏览器/代理/登录被阻塞）3 小时
-  重试，1（领取失败）与超时 6 小时重试。开关文件 `data/epic-claim-enabled`，删除即暂停。
-- **领取**：`data/bridge/claim.py` —— 周免列表 → 商品页 → Get →（有验证码则解题）→ 结账校验
-  0 元 → Add to library →（有验证码则解题）→ 核实 In Library；本体免费游戏点 Get 直接领取。
-- **验证码**：`solve.py` 给弹窗叠百分比网格 → `vision.py`（OpenAI 兼容接口，key 在
-  `data/config.json`，永不入库）返回目标外接框 → 真实鼠标点击。
-- **登录**：长效 cookie 页面加载时自愈；彻底失效时 `data/run-epic manual-bridge-login` 打开
-  noVNC 人工登录一次，脚本检测到登录后自动收尾并立即领取，之后恢复全自动。
+**Status:** in daily use on its author's VPS since 2026-11-27; the first fully unattended
+claims succeeded that day. Expect hCaptcha to rotate its puzzle types now and then — the
+solver is scored against a regression set of recorded challenges
+(`data/bridge/eval_models.py`) and the model is one config line.
 
-## 布局
+## How it works
 
-| 路径 | 内容 |
-| --- | --- |
-| `data/bridge/` | 全部实现：`br.py`（桥接客户端）、`claim.py`、`solve.py`+`vision.py`、`mon.py`、`ext/`+`host.py`（扩展与宿主）、`manual_login.py`、`eval_models.py`（模型评测） |
-| `data/epic-cron`、`data/run-epic` | 调度脚本（两个模式：bridge / manual-bridge-login） |
-| `data/runtime/linux`、`data/runtime/firefox-release` | 浏览器运行时；autoconfig 由 `data/bridge/build.sh` 生成 |
-| `data/config.json` | 视觉模型 API key（0600，gitignored） |
-| `data/bridge/claim.log`、`data/bridge/state.json`、`data/bridge/run/` | 日志、结果、运行产物 |
+```
+cron (every minute) ──▶ data/epic-cron ──▶ data/run-epic bridge ──▶ data/bridge/claim.py
+                                                                     │
+   Xvfb ◀────────────────── data/bridge/br.py ────────────────────────┘
+     │ real X11 mouse events                │ Unix socket (no WebDriver)
+     ▼                                      ▼
+ Firefox 161 (real profile) ◀── extension ──▶ native messaging host
+     │
+     └─ hCaptcha screenshots ──▶ vision model (any OpenAI-compatible API)
+```
 
-运维细节（文件说明、已知约束、退出码、题集评测）见 `data/bridge/README.md`。
+- `claim.py` walks the store: free-games page → product page → **Get** → (solve captcha) →
+  verify the checkout is **0** → **Add to library** → (solve captcha) → confirm **In
+  Library**. Free-to-play titles are claimed by Get directly, no checkout.
+- Login self-heals from long-lived cookies whenever a page loads; if the session is truly
+  dead the run exits and asks for the one-time `manual-bridge-login`.
+- Every hCaptcha challenge has a hard 120-second limit, so solving is automated and
+  time-budgeted end to end.
 
-## 部署（新 VPS）
+## Requirements
 
-1. 运行时随仓库走：`data/runtime/linux`（Xvfb、x11vnc、websockify、xdotool 等自带）与
-   `data/runtime/firefox-release`。
-2. `./data/bridge/build.sh` —— 生成 Firefox autoconfig 与 native-messaging-hosts 注册。
-3. `data/config.json` 填视觉模型 key，`python3 data/bridge/vision.py test` 验证连通。
-4. profile（`data/browser-release/`）的 `user.js` 指向本机代理 `127.0.0.1:7890`（Mihomo）。
-5. 首次登录：`ssh -L 16084:127.0.0.1:16084 <vps>`，跑 `./data/run-epic manual-bridge-login`，
-   在 noVNC 里登录一次，脚本检测到后自动开始领取。
-6. 启用调度：`touch data/epic-claim-enabled`，crontab 加
-   `* * * * * <repo>/data/epic-cron`。
+- A small VPS (2 GB RAM is plenty) with Python 3.10+.
+- A local proxy the Firefox profile points at — the author runs
+  [Mihomo](https://github.com/MetaCubeX/mihomo) on `127.0.0.1:7890`. Epic is region-priced,
+  so a stable proxy is effectively required.
+- An OpenAI-compatible vision API key. The default model is `gpt-6.1-terra`; a whole claim
+  run costs well under one cent of tokens.
+- **The browser runtime is not in this repo.** `data/runtime/` (gitignored) holds a vanilla
+  Firefox build and the X11 tools the bridge needs (Xvfb, x11vnc, websockify, xdotool, …) as
+  an extracted package tree, so nothing is installed system-wide. Copy it from an existing
+  machine, or assemble it yourself: `apt-get download xvfb x11vnc websockify xdotool xauth`
+  plus an official Firefox tarball, extracted under `data/runtime/linux` and
+  `data/runtime/firefox-release/current`.
 
-迁移时通过私有渠道传输浏览器会话（`data/browser-release/`）。
+## Setup
+
+```bash
+git clone https://github.com/Carton/epic-auto-claim.git
+cd epic-auto-claim
+
+# 1. provision data/runtime (see Requirements), then register the extension:
+./data/bridge/build.sh
+#    writes the Firefox autoconfig (loads the extension at every start) and the
+#    native-messaging-host entry for the bridge host
+
+# 2. vision model key — gitignored, chmod 600
+cat > data/config.json <<'EOF'
+{"vision": {"api_key": "sk-...", "base_url": "https://api.openai.com/v1", "model": "gpt-6.1-terra"}}
+EOF
+chmod 600 data/config.json
+python3 data/bridge/vision.py test        # round-trip check
+
+# 3. first login (once): opens the claim browser under noVNC
+ssh -L 16084:127.0.0.1:16084 <vps>
+./data/run-epic manual-bridge-login
+#    open http://127.0.0.1:16084/vnc.html and log in in the browser window; the script
+#    detects the session, closes the noVNC setup and runs a claim immediately
+
+# 4. schedule: every 22 h + random jitter, one claim per sale cycle
+touch data/epic-claim-enabled             # delete this file to pause
+crontab -e
+#    * * * * *  /path/to/epic-auto-claim/data/epic-cron
+```
+
+## Operations
+
+- **Run now / list / single game**
+  `./data/run-epic bridge` · `python3 data/bridge/claim.py --list` ·
+  `python3 data/bridge/claim.py <slug>`
+- **Logs & results** `data/epic-cron.log` (scheduler), `data/bridge/claim.log` (claim run),
+  `data/bridge/state.json` (per-game status, order ids)
+- **Exit codes** `0` everything in the library · `1` some claim failed · `2` could not start
+  (browser/proxy/login). The cron wrapper retries after 6 h (1, timeout) or 3 h (2) instead
+  of waiting the full cycle.
+- **Captcha model** change `data/config.json → vision.model`;
+  `python3 data/bridge/eval_models.py <model> …` scores candidates against recorded real
+  challenges (ground truth adjudicated by hand).
+- **Deep-dive docs** (file reference, hard constraints, debugging tricks):
+  [data/bridge/README.md](data/bridge/README.md) — Chinese.
+
+## License
+
+AGPL-3.0, inherited from the upstream project — see [LICENSE](LICENSE).
