@@ -38,7 +38,7 @@ def config():
         cfg = cfg["vision"]
     if not isinstance(cfg, dict):
         raise RuntimeError("%s has no \"vision\" object" % CONFIG)
-    cfg.setdefault("api_key", os.environ.get("OPENAI_API_KEY", ""))
+    cfg["api_key"] = cfg.get("api_key") or os.environ.get("OPENAI_API_KEY", "")
     cfg.setdefault("base_url", DEFAULT_BASE)
     cfg.setdefault("model", DEFAULT_MODEL)
     if not cfg["api_key"]:

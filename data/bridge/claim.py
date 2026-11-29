@@ -309,7 +309,9 @@ def free_checkout(text):
     currency amount on the page parses to zero ("CN¥0.00"). Guard rails for the order click."""
     if not re.search(r"this is free|add it to your library", text, re.I):
         return False
-    amounts = re.findall(r"[¥$€£]\s*([0-9][\d.,]*)", text)
+    # currency symbol may lead ("CN¥0.00") or trail ("9,99 €"); any non-zero amount anywhere
+    # on the page refuses the order (fail-safe: a wrongly refused free order only retries later)
+    amounts = re.findall(r"[¥$€£]\s*([0-9][\d.,]*)", text) + re.findall(r"([0-9][\d.,]*)\s*[¥$€£]", text)
     for a in amounts:
         a = a.rstrip(".,")
         if a.count(",") and a.count("."):  # "1,234.56" or "1.234,56"

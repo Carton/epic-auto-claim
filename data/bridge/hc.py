@@ -28,8 +28,10 @@ T0 = time.time()
 BUTTON = (848, 664)
 STATE = """const r = (window.__epicMon && window.__epicMon.msg || []).filter(m => /"label":"challenge-(ready|closed)"/.test(m.d));
 if (!r.length) return null; const l = r[r.length - 1];
+const k = r.filter(m => /"label":"challenge-key"/.test(m.d));
 return { open: !/closed/.test(l.d), left: 120 - (Date.now() - l.t) / 1000,
-         why: (l.d.match(/"event":"[^"]+"|"message":"[^"]+"/) || [""])[0] };"""
+         why: (l.d.match(/"event":"[^"]+"|"message":"[^"]+"/) || [""])[0],
+         key: k.length ? (k[k.length - 1].d.match(/"key":"[^"]{0,26}/) || [""])[0] : null };"""
 
 
 def age(tag):

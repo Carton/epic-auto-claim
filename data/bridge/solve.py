@@ -167,6 +167,11 @@ def check(answer):
     """Return a problem description, or None when the answer can be executed."""
     if not isinstance(answer, dict):
         return "the answer is not a JSON object"
+    if not isinstance(answer.get("instruction") or "", str):
+        return "instruction is not a string"
+    lists = answer.get("items"), answer.get("drags")
+    if any(v is not None and not isinstance(v, list) for v in lists):
+        return "items and drags must be lists when present"
     entries = [("item", i) for i in answer.get("items") or []] + \
               [("drag", d) for d in answer.get("drags") or []]
     boxes = []
@@ -192,6 +197,7 @@ def check(answer):
 
 
 def ask(shot, model=None, with_frames=False, tries=3, deadline=None):
+    model = model or MODEL
     files = [os.path.join(shot, "g0.png")]
     note = ""
     if with_frames:
@@ -206,7 +212,7 @@ def ask(shot, model=None, with_frames=False, tries=3, deadline=None):
             raise RuntimeError("no time left for another model request (%.0fs left)" % remaining)
         # The images ride along on every call: a fix retry without them would be answered blind.
         text, dt = vision.chat(model, files, messages,
-                               timeout=60 if remaining is None else max(15, min(90, remaining - 5)))
+                               timeout=60 if remaining is None else max(7, min(90, remaining - 3)))
         try:
             answer = parse(text)
             problem = check(answer)
@@ -219,14 +225,20 @@ def ask(shot, model=None, with_frames=False, tries=3, deadline=None):
     raise RuntimeError("model answer unusable: %s" % last)
 
 
-def act(answer, dry=False):
+def act(answer, dry=False, deadline=None):
     for d in answer.get("drags") or []:
+        if deadline is not None and time.time() > deadline - 1:
+            print("out of time before acting; stopping mid-answer")
+            return
         a, b = to_viewport(centre(d["from_box"])), to_viewport(centre(d["to_box"]))
         print("drag %s -> %s  (%s)" % (fmt(a), fmt(b), d.get("what")))
         if not dry:
             subprocess.run([sys.executable, br.BRIDGE + "/xdrag.py", *(str(round(v)) for v in a + b)], check=True, timeout=60)
             time.sleep(1.0)
     for item in answer.get("items") or []:
+        if deadline is not None and time.time() > deadline - 1:
+            print("out of time before acting; stopping mid-answer")
+            return
         c = to_viewport(centre(item["box"]))
         print("click %s  (%s)" % (fmt(c), item.get("what")))
         if not dry:
@@ -237,7 +249,8 @@ def fmt(p):
     return "(%d,%d)" % (round(p[0]), round(p[1]))
 
 
-def solve_page(model=None, dry=False, min_conf=0.6, deadline=None):
+def solve_page(model=None, dry=False, min_conf=0.6, deadline=None, key0=None):
+    model = model or MODEL
     """One page: capture, ask (adding frames for animated or doubtful cases), act, return the
     answer - or None when the challenge disappeared before the answer could be used."""
     shot = shoot(burst=1)
@@ -251,14 +264,15 @@ def solve_page(model=None, dry=False, min_conf=0.6, deadline=None):
     else:
         print("target:", answer.get("target"))
     st = hc.state()
-    if not dry and not (st and st["open"] and st["left"] > 2):
-        print("challenge gone before the answer could be used (%s); not clicking" % (st and st["why"]))
+    if not dry and not (st and st["open"] and st["left"] > 2 and (key0 is None or st.get("key") == key0)):
+        print("challenge replaced or gone before the answer could be used (%s); not clicking" % (st and st["why"]))
         return None
-    act(answer, dry)
+    act(answer, dry, deadline)
     return answer
 
 
 def run(model=None, dry=False, pages=5, deadline=None):
+    model = model or MODEL
     """Solve the open challenge page by page."""
     for _ in range(pages):
         st = hc.state()
@@ -268,7 +282,7 @@ def run(model=None, dry=False, pages=5, deadline=None):
         if deadline is not None and deadline - time.time() < 25:
             print("out of time before another page can be solved (%.0fs left)" % (deadline - time.time()))
             return
-        answer = solve_page(model, dry, deadline=deadline)
+        answer = solve_page(model, dry, deadline=deadline, key0=st.get("key"))
         if dry:
             return
         if answer is None:

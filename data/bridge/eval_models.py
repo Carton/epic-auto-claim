@@ -33,10 +33,12 @@ CASES = [
     ("find-1x", "1127-1405-f066da19a90d.png", "Find all objects based on the number indicated", [],
      [("pencil-chick with pink hat", [0.28, 0.50, 0.45, 0.76]),
       ("pineapple", [0.28, 0.75, 0.45, 0.99])]),
+    # column pattern: col 1 is all koalas (row 2 empty), col 2 all red birds (row 4 empty);
+    # tray order matches the truth order so the scorer can check the pairing
     ("pattern-drag", "1126-1633-0f1d6eecf852.png", "Drag both animal icons into the empty spaces to complete the pattern",
-     [("1126-1633-97fc98ad65c2.png", 0.84, 0.25), ("1126-1633-cda930519fcf.png", 0.84, 0.72)],
-     [("red bird -> empty row2 col1", [0.05, 0.26, 0.22, 0.50]),
-      ("koala -> empty row4 col2", [0.22, 0.72, 0.41, 0.97])]),
+     [("1126-1633-cda930519fcf.png", 0.84, 0.25), ("1126-1633-97fc98ad65c2.png", 0.84, 0.72)],
+     [("koala -> empty row2 col1", [0.05, 0.26, 0.22, 0.50]),
+      ("red bird -> empty row4 col2", [0.22, 0.72, 0.41, 0.97])]),
     ("drag-outline-a", "1127-1339-b091639e35c9.png", "Drag the shape to its matching outline",
      [("1127-1339-b91f1b9f03b3.png", 0.83, 0.50)],
      [("piece -> the zigzag outline at the right", [0.42, 0.24, 0.62, 0.62])]),
@@ -86,8 +88,26 @@ def score(answer, case):
     truth = case[4]
     items = [i.get("box") for i in answer.get("items") or [] if isinstance(i, dict)]
     drags = [d for d in answer.get("drags") or [] if isinstance(d, dict)]
-    targets = items + [d.get("to_box") for d in drags]
-    if len(targets) != len(truth):
+    pieces = case[3]
+    if drags:  # drag cases: piece i must go from its tray slot to truth target i, pairwise
+        hits = []
+        if len(drags) != len(pieces) or len(drags) != len(truth):
+            hits = [(w, False) for w, _ in truth]
+        else:
+            for (piece, cx, cy), (what, box) in zip(pieces, truth):
+                px, py = popup_frac(cx, cy)
+                x1, y1 = popup_frac(*box[:2]); x2, y2 = popup_frac(*box[2:])
+                b = drags[len(hits)]
+                ok = (isinstance(b.get("from_box"), list) and len(b["from_box"]) == 4 and
+                      abs((b["from_box"][0] + b["from_box"][2]) / 2 - px) < 8 and
+                      abs((b["from_box"][1] + b["from_box"][3]) / 2 - py) < 8 and
+                      isinstance(b.get("to_box"), list) and len(b["to_box"]) == 4 and
+                      x1 - 2 <= (b["to_box"][0] + b["to_box"][2]) / 2 <= x2 + 2 and
+                      y1 - 2 <= (b["to_box"][1] + b["to_box"][3]) / 2 <= y2 + 2)
+                hits.append((what, ok))
+        return hits, [d.get("to_box") for d in drags]
+    targets = items
+    if len(targets) != len(truth):  # click cases: extra or missing clicks fail
         return [(w, False) for w, _ in truth], targets
     hits, used = [], [False] * len(targets)
     for what, (fx1, fy1, fx2, fy2) in truth:
@@ -99,12 +119,6 @@ def score(answer, case):
                 used[i] = hit = True
                 break
         hits.append((what, hit))
-    for piece, cx, cy in case[3]:  # drag origin: the piece must come from its tray slot
-        px, py = popup_frac(cx, cy)
-        if not any(isinstance(d.get("from_box"), list) and len(d["from_box"]) == 4 and
-                   abs((d["from_box"][0] + d["from_box"][2]) / 2 - px) < 8 and
-                   abs((d["from_box"][1] + d["from_box"][3]) / 2 - py) < 8 for d in drags):
-            hits.append(("%s (from tray)" % piece[:10], False))
     return hits, targets
 
 

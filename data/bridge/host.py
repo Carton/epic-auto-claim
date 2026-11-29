@@ -129,6 +129,7 @@ def serve(conn):
 
 
 def main():
+    os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
     try:
         os.unlink(SOCK)
     except FileNotFoundError:
