@@ -2,9 +2,9 @@
 
 [English](README.md)
 
-在无头 VPS 上自动领取 Epic Games Store 每周免费游戏：原生 Firefox 由本地扩展桥接驱动（无
-WebDriver 痕迹）、真实 X11 鼠标输入、hCaptcha 截图交给视觉模型作答——以此通过 Cloudflare
-和验证码，全程无人值守。
+在本地 Linux 机器上自动领取 Epic Games Store 每周免费游戏，也可部署到无头 VPS。
+原生 Firefox 由本地扩展桥接驱动（无 WebDriver 痕迹）、真实 X11 鼠标输入、hCaptcha 截图
+交给视觉模型作答——以此通过 Cloudflare 和验证码，全程无人值守。
 
 Fork 自 [vogler/free-games-claimer](https://github.com/vogler/free-games-claimer)（AGPL-3.0）。相对上游的改进：
 
@@ -40,37 +40,103 @@ Fork 自 [vogler/free-games-claimer](https://github.com/vogler/free-games-claime
 
 运维细节（文件说明、已知约束、退出码、题集评测）见 [`data/bridge/README.md`](data/bridge/README.md)。
 
-## 部署（新 VPS）
+## 本地部署（推荐）
 
-1. **运行时不在仓库里**：`data/runtime/`（gitignored）是解包的 Debian 包树（Xvfb、x11vnc、
-   websockify 及 noVNC 静态资源、xdotool 等）+ 官方 Firefox tarball，全部不装进系统。三种获取方式：
-   从现有机器整目录复制；或系统安装
-   `apt install xvfb x11vnc websockify novnc xdotool` + 官方 Firefox tarball，用
-   `EPIC_RUNTIME`、`EPIC_FIREFOX`、`EPIC_DISPLAY` 环境变量指路（见 `data/bridge/br.py`）；
-   或按相同目录布局解包 .deb（作者即此方式，需要 `data/runtime/xvfb-xkb-path.so` 这个
-   preload，`br.py` 在文件存在时自动启用；shim 源码在 `data/bridge/xvfb-xkb-path.c`，缺失
-   时 `build.sh` 会自动重编）。
-2. `python3 -m pip install Pillow`（唯一第三方依赖）。
-3. `./data/bridge/build.sh` —— 生成 Firefox autoconfig 与 native-messaging-hosts 注册。
-4. `data/config.json` 填视觉模型 key，`python3 data/bridge/vision.py test` 验证连通。
-5. 准备 profile（`data/browser-release/`，gitignored）。如果需要走代理，把 user.js 指向
-   你的本地 HTTP 代理；不需要代理就跳过这段，Firefox 直连：
-   ```bash
-   mkdir -p data/browser-release
-   cat > data/browser-release/user.js <<'EOF'
-   user_pref("network.proxy.type", 1);
-   user_pref("network.proxy.http", "127.0.0.1");
-   user_pref("network.proxy.http_port", 7890);
-   user_pref("network.proxy.ssl", "127.0.0.1");
-   user_pref("network.proxy.ssl_port", 7890);
-   EOF
-   ```
-   （按你的代理地址和端口调整；不用代理就整段跳过）其余文件首次运行时自动生成。
-6. 首次登录时，用 `ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:16084:127.0.0.1:16084 <vps>`
-   连接 VPS，运行 `./data/run-epic manual-bridge-login`。看到 `noVNC ready` 后打开
-   `http://127.0.0.1:16084/vnc.html`，在另一个 SSH 会话读取脚本打印路径中的临时 VNC 密码。
-   进入远程浏览器后登录。脚本最多等待 60 分钟，检测到登录后自动收尾并开始领取。
-7. 启用调度：`touch data/epic-claim-enabled`，crontab 加 `* * * * * <repo>/data/epic-cron`。
+以下以本机 x86-64 Debian 或 Ubuntu 为例，需要 Python 3.10 或更新版本。项目会启动独立的
+Xvfb（默认 `:84`）和 Firefox profile，因此本机的 GNOME、KDE 或浏览器日常配置都无需改动。Windows 也可尝试在
+WSL 2 的 Linux 发行版中运行这些命令。脚本依赖 Linux 的 `/proc` 和 X11 工具，原生
+Windows 和 macOS 尚无部署步骤。
+
+### 1. 安装运行时
+
+```bash
+sudo apt update
+sudo apt install git python3 python3-pil util-linux xauth xvfb xdotool x11vnc websockify novnc
+git clone https://github.com/Carton/epic-auto-claim.git
+cd epic-auto-claim
+```
+
+按 [Mozilla 的 Linux 安装说明](https://support.mozilla.org/en-US/kb/install-firefox-linux)下载
+官方 Linux 64 位 Firefox 并安装所需系统库。将 tarball 解压到自己的可写目录，例如
+`~/.local/opt/firefox/`。然后在仓库根目录执行下面的命令。使用安装和运行项目的同一个
+普通用户执行 `build.sh`，它会在 Firefox 安装目录和当前用户的主目录中注册桥接组件。
+
+```bash
+export EPIC_RUNTIME=/
+export EPIC_FIREFOX="$HOME/.local/opt/firefox/firefox"
+test -x "$EPIC_FIREFOX" && ./data/bridge/build.sh
+```
+
+路径与示例不同时修改 `EPIC_FIREFOX`。系统包布局需要 `EPIC_RUNTIME=/`，因为脚本会向
+这个目录追加 `usr/bin/Xvfb` 和 `usr/bin/xdotool`。如果人工登录报错不认识 Unix Socket
+参数，检查 `x11vnc -opts` 是否列出 `-unixsock`，以及 `websockify --help` 是否列出
+`--unix-target`。
+
+### 2. 准备独立 profile
+
+```bash
+install -d -m 700 data/browser-release
+```
+
+将视觉模型配置保存在 `data/config.json` 中，文件权限设为 `0600`。
+[配置说明](data/bridge/README.md#必须知道的几件事)
+
+Firefox 默认直连。若环境需要 HTTP 代理，可按下例创建 `data/browser-release/user.js`。
+
+```bash
+cat > data/browser-release/user.js <<'EOF'
+user_pref("network.proxy.type", 1);
+user_pref("network.proxy.http", "127.0.0.1");
+user_pref("network.proxy.http_port", 7890);
+user_pref("network.proxy.ssl", "127.0.0.1");
+user_pref("network.proxy.ssl_port", 7890);
+EOF
+```
+
+将地址和端口改为运行 Firefox 的 Linux 环境能访问的代理。
+
+### 3. 从本机完成首次登录
+
+在保留上述环境变量的终端运行 `./data/run-epic manual-bridge-login`。看到
+`noVNC ready` 后直接用本机浏览器打开 `http://127.0.0.1:16084/vnc.html`。在另一个本机
+终端读取脚本打印路径中的临时 VNC 密码。在 noVNC 的 Firefox 窗口中手动登录 Epic。脚本最多
+等待 60 分钟，检测到登录后会关闭 noVNC 并启动一次领取任务。
+
+### 4. 按需启用调度
+
+安装并启动系统 cron 后，执行 `touch data/epic-claim-enabled`，用 `crontab -e` 添加下面
+三行。把示例路径替换成自己的绝对路径。cron 每分钟检查一次是否到达下次执行时间。删除开关
+文件即可暂停。
+
+```cron
+EPIC_RUNTIME=/
+EPIC_FIREFOX=/home/YOUR_USER/.local/opt/firefox/firefox
+* * * * * /home/YOUR_USER/epic-auto-claim/data/epic-cron
+```
+
+定时任务依赖宿主开机且 cron 在运行。Windows 关机或 WSL 实例停止时，本地任务不会执行。
+
+## 无头 VPS 部署（进阶）
+
+先在 VPS 上按本地步骤安装运行时并准备配置。登录时从自己的电脑建立 SSH 隧道，然后在
+SSH 会话里运行同一个 `manual-bridge-login` 入口。
+
+```bash
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:16084:127.0.0.1:16084 your-user@your-vps
+# 在 VPS 上设置与本地步骤相同的环境变量，再从仓库根目录运行
+./data/run-epic manual-bridge-login
+```
+
+在自己的电脑上打开 `http://127.0.0.1:16084/vnc.html`，通过第二个 SSH 会话读取临时密码。
+需要调整 VPS 监听端口时，设置 `EPIC_NOVNC_PORT`，并同步更新隧道的远端目标端口。
+两端都绑定回环地址。VPS 调度步骤与本地相同。
+
+如果环境使用解包的 Debian 运行时，可在同架构机器之间复制 `data/runtime/`，或按
+`data/runtime/linux/usr/` 的结构解包相应的 .deb。该布局通常配合
+`data/runtime/firefox-release/current/firefox` 使用；未设置 `EPIC_RUNTIME` 和
+`EPIC_FIREFOX` 时，脚本即采用这两条默认路径。解包版 Xvfb 依赖的 XKB 路径由
+`data/runtime/xvfb-xkb-path.so` 适配。文件缺失且已安装 GCC 时，`build.sh` 会从
+`data/bridge/xvfb-xkb-path.c` 编译它。
 
 ## 已知约束
 

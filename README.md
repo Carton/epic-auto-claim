@@ -2,10 +2,10 @@
 
 [中文说明](README.zh-CN.md)
 
-Automatically claims **Epic Games Store's weekly free games** on a headless VPS — no human
-interaction after the first login. A vanilla Firefox is driven through a local extension
-bridge (no WebDriver, so `navigator.webdriver` stays false), every click is a real X11 mouse
-event, so Cloudflare lets the browser through, and the hCaptcha puzzles Epic throws in are
+Automatically claims **Epic Games Store's weekly free games** on a local Linux machine
+or a headless VPS after the initial manual login. A vanilla Firefox is driven through a local
+extension bridge (no WebDriver, so `navigator.webdriver` stays false), every click is a real
+X11 mouse event, so Cloudflare lets the browser through, and the hCaptcha puzzles Epic throws in are
 solved by sending grid-overlaid screenshots to a vision model and clicking the boxes it
 returns.
 
@@ -42,68 +42,107 @@ cron (every minute) ──▶ data/epic-cron ──▶ data/run-epic bridge ─�
 - Every hCaptcha challenge has a hard 120-second limit, so solving is automated and
   time-budgeted end to end.
 
-## Requirements
+## Local setup (recommended)
 
-- A small VPS (2 GB RAM is plenty) with Python 3.10+ and Pillow
-  (`python3 -m pip install Pillow`).
-- An OpenAI-compatible vision API key. The default model is `gpt-6.1-terra`; a whole claim
-  run costs well under one cent of tokens.
-- **The browser runtime is not in this repo.** `data/runtime/` (gitignored) holds a vanilla
-  Firefox build and the X11 tools the bridge needs (Xvfb, x11vnc, websockify + the noVNC
-  assets, xdotool, …) as an extracted package tree, so nothing is installed system-wide.
-  Three ways to get it: copy `data/runtime/` from a machine that already runs this; install
-  the packages system-wide (`apt install xvfb x11vnc websockify novnc xdotool` plus an
-  official Firefox tarball) and point the scripts at them via the `EPIC_RUNTIME`,
-  `EPIC_FIREFOX` and `EPIC_DISPLAY` environment variables (see `data/bridge/br.py`); or
-  extract the .debs into the same tree layout (that is the author's tree — it needs the
-  bundled `xvfb-xkb-path.so` preload, which `br.py` enables automatically when present; the
-  shim's source is `data/bridge/xvfb-xkb-path.c` and `build.sh` rebuilds it when missing).
-- **The Firefox profile is not in this repo either.** `data/browser-release/` (gitignored)
-  holds the logged-in profile. Create it once:
-  ```bash
-  mkdir -p data/browser-release
-  # Optional — only if your setup must go through an HTTP proxy:
-  cat > data/browser-release/user.js <<'EOF'
-  user_pref("network.proxy.type", 1);
-  user_pref("network.proxy.http", "127.0.0.1");
-  user_pref("network.proxy.http_port", 7890);
-  user_pref("network.proxy.ssl", "127.0.0.1");
-  user_pref("network.proxy.ssl_port", 7890);
-  EOF
-  ```
-  (point Firefox at your local HTTP proxy, adjusting host and port; without these lines
-  Firefox connects directly) — the first `manual-bridge-login` fills in the rest.
+These steps target x86-64 Debian or Ubuntu with Python 3.10 or later. The project uses its own
+Xvfb display (default `:84`) and a separate Firefox profile. On Windows, the same steps
+can be tried inside a WSL 2 Linux distribution. The scripts require Linux `/proc` and
+X11 utilities. Native Windows and macOS setup is currently undocumented.
 
-## Setup
+### 1. Install the runtime
 
 ```bash
+sudo apt update
+sudo apt install git python3 python3-pil util-linux xauth xvfb xdotool x11vnc websockify novnc
 git clone https://github.com/Carton/epic-auto-claim.git
 cd epic-auto-claim
-
-# 1. provision data/runtime (see Requirements), then register the extension:
-./data/bridge/build.sh
-#    writes the Firefox autoconfig (loads the extension at every start) and the
-#    native-messaging-host entry for the bridge host
-
-# 2. vision model key — gitignored, chmod 600
-cat > data/config.json <<'EOF'
-{"vision": {"api_key": "sk-...", "base_url": "https://api.openai.com/v1", "model": "gpt-6.1-terra"}}
-EOF
-chmod 600 data/config.json
-python3 data/bridge/vision.py test        # round-trip check
-
-# 3. first login (once): opens the claim browser under noVNC
-ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:16084:127.0.0.1:16084 <vps>
-./data/run-epic manual-bridge-login
-#    wait for "noVNC ready", then open http://127.0.0.1:16084/vnc.html and enter the VNC
-#    password from the temporary file printed by the script (read it in a second SSH session).
-#    Log in inside the browser. The script closes noVNC and runs a claim after detecting login.
-
-# 4. schedule: every 22 h + random jitter, one claim per sale cycle
-touch data/epic-claim-enabled             # delete this file to pause
-crontab -e
-#    * * * * *  /path/to/epic-auto-claim/data/epic-cron
 ```
+
+Download official 64-bit Linux Firefox and install the libraries described in
+[Mozilla's Linux install guide](https://support.mozilla.org/en-US/kb/install-firefox-linux).
+Extract the tarball to a directory your user can write to, such as `~/.local/opt/firefox/`.
+From the repository root, run the following as the same user who will run the project.
+`build.sh` registers the bridge in the Firefox install and in that user's home directory.
+
+```bash
+export EPIC_RUNTIME=/
+export EPIC_FIREFOX="$HOME/.local/opt/firefox/firefox"
+test -x "$EPIC_FIREFOX" && ./data/bridge/build.sh
+```
+
+Adjust `EPIC_FIREFOX` to the extracted binary. Use `EPIC_RUNTIME=/` with system packages
+because the scripts append `usr/bin/Xvfb` and `usr/bin/xdotool`. If manual login reports an
+unsupported Unix socket option, check that `x11vnc -opts` lists `-unixsock` and
+`websockify --help` lists `--unix-target`.
+
+### 2. Prepare a dedicated Firefox profile
+
+```bash
+install -d -m 700 data/browser-release
+```
+
+Store the vision model configuration in `data/config.json` with mode `0600`.
+[Configuration notes (Chinese)](data/bridge/README.md#必须知道的几件事)
+
+Firefox connects directly by default. If your environment requires an HTTP proxy, set
+`data/browser-release/user.js` to a proxy address reachable from the Linux environment
+where Firefox runs.
+
+```js
+user_pref("network.proxy.type", 1);
+user_pref("network.proxy.http", "127.0.0.1");
+user_pref("network.proxy.http_port", 7890);
+user_pref("network.proxy.ssl", "127.0.0.1");
+user_pref("network.proxy.ssl_port", 7890);
+```
+
+### 3. Log in locally
+
+With those environment variables still set, run `./data/run-epic manual-bridge-login`.
+When it reports `noVNC ready`, open `http://127.0.0.1:16084/vnc.html` in your local
+browser. Read the temporary VNC password from the printed file path in a second terminal.
+Sign in to Epic in the browser window. The script waits up to 60 minutes and closes noVNC
+before starting one claim run when it detects a successful login.
+
+### 4. Enable scheduling if needed
+
+With cron installed and running, create `data/epic-claim-enabled` and add the following
+lines using `crontab -e`. Replace the example paths with your own absolute paths. Cron
+checks once a minute whether a run is due. Delete the enable file to pause scheduling.
+
+```cron
+EPIC_RUNTIME=/
+EPIC_FIREFOX=/home/YOUR_USER/.local/opt/firefox/firefox
+* * * * * /home/YOUR_USER/epic-auto-claim/data/epic-cron
+```
+
+Scheduled runs require the machine and cron to stay up. A stopped WSL instance or a
+powered-off PC will miss runs.
+
+## Headless VPS setup (advanced)
+
+Install the runtime and prepare the configuration on the VPS using the same local setup
+steps. Connect from your own computer with SSH port forwarding, then run the same manual
+login command in the SSH session.
+
+```bash
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:16084:127.0.0.1:16084 your-user@your-vps
+# Set the same environment variables on the VPS, then run from the repository root.
+./data/run-epic manual-bridge-login
+```
+
+Open `http://127.0.0.1:16084/vnc.html` on your computer and read the temporary password
+in a second SSH session. If you set `EPIC_NOVNC_PORT` on the VPS, match the SSH
+forwarding destination to it. Keep both endpoints on loopback. Scheduling follows the
+same local steps.
+
+For the extracted Debian runtime layout, copy `data/runtime/` from a machine of the same
+architecture or extract the necessary .deb packages into `data/runtime/linux/usr/`. The
+default paths, when `EPIC_RUNTIME` and `EPIC_FIREFOX` are unset, are
+`data/runtime/linux/` and `data/runtime/firefox-release/current/firefox`. The extracted
+Xvfb can use `data/runtime/xvfb-xkb-path.so` to locate its XKB data. When the shim is
+missing and GCC is available, `build.sh` can compile it from
+`data/bridge/xvfb-xkb-path.c`.
 
 ## Operations
 
