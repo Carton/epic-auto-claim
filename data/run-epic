@@ -23,5 +23,34 @@ if [[ $mode == bridge ]]; then
 fi
 
 # manual-bridge-login: browser under noVNC, wait for the login, then claim in the same lock.
-python3 "$repo/data/bridge/manual_login.py"
+login_pid=
+login_signal=
+login_signal_status=0
+forward_login_signal() {
+  login_signal=$1
+  login_signal_status=$2
+  if [[ -n $login_pid ]]; then
+    kill -s "$login_signal" "$login_pid" 2>/dev/null || :
+  fi
+}
+trap 'forward_login_signal HUP 129' HUP
+trap 'forward_login_signal INT 130' INT
+trap 'forward_login_signal TERM 143' TERM
+python3 "$repo/data/bridge/manual_login.py" </dev/null &
+login_pid=$!
+if [[ -n $login_signal ]]; then
+  forward_login_signal "$login_signal" "$login_signal_status"
+fi
+login_status=0
+wait "$login_pid" || login_status=$?
+if ((login_signal_status)); then
+  # A trapped signal interrupts Bash's wait. Keep the lock until cleanup ends.
+  trap '' HUP INT TERM
+  wait "$login_pid" || :
+  exit "$login_signal_status"
+fi
+trap - HUP INT TERM
+if ((login_status)); then
+  exit "$login_status"
+fi
 exec python3 "$repo/data/bridge/claim.py" </dev/null

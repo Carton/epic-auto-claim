@@ -93,10 +93,11 @@ chmod 600 data/config.json
 python3 data/bridge/vision.py test        # round-trip check
 
 # 3. first login (once): opens the claim browser under noVNC
-ssh -L 16084:127.0.0.1:16084 <vps>
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:16084:127.0.0.1:16084 <vps>
 ./data/run-epic manual-bridge-login
-#    open http://127.0.0.1:16084/vnc.html and log in in the browser window; the script
-#    detects the session, closes the noVNC setup and runs a claim immediately
+#    wait for "noVNC ready", then open http://127.0.0.1:16084/vnc.html and enter the VNC
+#    password from the temporary file printed by the script (read it in a second SSH session).
+#    Log in inside the browser. The script closes noVNC and runs a claim after detecting login.
 
 # 4. schedule: every 22 h + random jitter, one claim per sale cycle
 touch data/epic-claim-enabled             # delete this file to pause
@@ -122,8 +123,11 @@ crontab -e
 
 ## Known constraints
 
+The noVNC port defaults to 16084. If needed, set `EPIC_NOVNC_PORT` on the VPS and match the
+SSH forwarding destination to that port. Keep both tunnel endpoints on loopback.
+
 The solver reads screenshots of a fixed Xvfb layout (1280×900, display `:84`,
-`EPIC_DISPLAY` overridable) and the noVNC port is fixed at 16084; the popup coordinates in
+`EPIC_DISPLAY` overridable). The popup coordinates in
 `data/bridge/solve.py` are tied to Epic's current popup design and may need updating when
 Epic redesigns. hCaptcha rotates puzzle types — when a new type shows up repeatedly, extend
 the prompt and the regression set instead of trusting a single model.
