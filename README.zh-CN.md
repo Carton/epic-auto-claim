@@ -66,14 +66,19 @@ Fork 自 [vogler/free-games-claimer](https://github.com/vogler/free-games-claime
    EOF
    ```
    （按你的代理地址和端口调整；不用代理就整段跳过）其余文件首次运行时自动生成。
-6. 首次登录：`ssh -L 16084:127.0.0.1:16084 <vps>`，跑 `./data/run-epic manual-bridge-login`
-   （最长等 60 分钟），在 noVNC 里登录一次，脚本检测到后自动收尾并开始领取。
+6. 首次登录时，用 `ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:16084:127.0.0.1:16084 <vps>`
+   连接 VPS，运行 `./data/run-epic manual-bridge-login`。看到 `noVNC ready` 后打开
+   `http://127.0.0.1:16084/vnc.html`，在另一个 SSH 会话读取脚本打印路径中的临时 VNC 密码。
+   进入远程浏览器后登录。脚本最多等待 60 分钟，检测到登录后自动收尾并开始领取。
 7. 启用调度：`touch data/epic-claim-enabled`，crontab 加 `* * * * * <repo>/data/epic-cron`。
 
 ## 已知约束
 
-解题读的是固定 Xvfb 布局（1280×900，显示号 `:84`，可用 `EPIC_DISPLAY` 覆盖）的截图，
-noVNC 端口固定 16084；`solve.py` 里的弹窗坐标与 Epic 当前弹窗设计绑定，改版时需要更新。
+noVNC 默认端口为 16084。VPS 上可用 `EPIC_NOVNC_PORT` 改端口，同时调整 SSH 隧道的远端端口。
+隧道两端均使用回环地址。
+
+解题读的是固定 Xvfb 布局（1280×900，显示号 `:84`，可用 `EPIC_DISPLAY` 覆盖）的截图。
+`solve.py` 里的弹窗坐标与 Epic 当前弹窗设计绑定，改版时需要更新。
 hCaptcha 会轮换题型——新题型反复出现时，优先扩展提示词与回归题集，而不是迷信单一模型。
 
 ## 许可
