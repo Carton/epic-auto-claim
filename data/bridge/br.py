@@ -301,18 +301,20 @@ def click_at(r, settle=0.4):
     return r
 
 
-def nav(url, timeout=60, settle=2.0):
-    """Navigate the active tab and wait for a new document to finish loading.
+def nav(url, timeout=60, settle=2.0, *, wait_for_complete=True):
+    """Navigate the active tab and wait for a new document to become ready.
 
     The old document also reports readyState "complete", so a mark is left in it first and the
-    wait is for a document without the mark.
+    wait is for a document without the mark. Callers that wait for specific
+    page elements can continue once the new document is interactive.
     """
     try:
         eval_js("window.__epicNavMark = Date.now(); return true", timeout=5)
     except RuntimeError:
         pass
     call("nav", url=url)
-    ok = wait_for("return document.readyState === 'complete' && !window.__epicNavMark", timeout)
+    ready = "document.readyState === 'complete'" if wait_for_complete else "document.readyState !== 'loading'"
+    ok = wait_for(f"return {ready} && !window.__epicNavMark", timeout)
     time.sleep(settle)
     return ok
 

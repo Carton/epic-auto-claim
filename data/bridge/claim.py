@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import time
+from urllib.parse import urljoin, urlsplit
 
 import br
 import hc
@@ -26,7 +27,7 @@ import mon
 import solve
 
 STORE = "https://store.epicgames.com"
-FREE_GAMES = STORE + "/en-US/free-games"
+FREE_GAMES = STORE + "/free-games?lang=en-US"
 LOG = os.path.join(br.BRIDGE, "claim.log")
 STATE = os.path.join(br.BRIDGE, "state.json")
 NOTIFY = os.path.join(br.BRIDGE, "notify.sh")
@@ -105,7 +106,7 @@ def pass_cloudflare(timeout=120):
 
 
 def nav(url, timeout=60):
-    if not br.nav(url, timeout):
+    if not br.nav(url, timeout, wait_for_complete=False):
         raise RuntimeError("page did not finish loading: %s" % url)
     mon.install()
     if not pass_cloudflare():
@@ -232,12 +233,26 @@ def store_ready(url, state):
     return silent_sign_in(state)
 
 
+def current_offer_slugs():
+    # The holiday layout also uses labels such as "Free Now - Dec 17 at 11:00 AM".
+    labels = br.find_text(r"^Free\s+Now(?:\s*[-–—]\s*.+)?$", "i")
+    slugs = []
+    for label in labels:
+        link = urlsplit(urljoin(FREE_GAMES, label["href"]))
+        if link.scheme == "https" and link.netloc == "store.epicgames.com":
+            product_path = re.fullmatch(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?p/([a-z0-9-]+)/?", link.path, re.I)
+            if product_path:
+                slugs.append(product_path[1])
+    return list(dict.fromkeys(slugs))
+
+
 def free_games(state):
     if not store_ready(FREE_GAMES, state):
         raise LoginNeeded("not logged in and the account confirmation sign-in did not work; a manual login is needed (run-epic manual-bridge-login)")
-    if not wait_until(lambda: br.find_text("^FREE NOW$"), 40):
-        raise RuntimeError("the free games page shows no FREE NOW game")
-    return [r["href"].split("/p/", 1)[1].split("?")[0] for r in br.find_text("^FREE NOW$")]
+    slugs = wait_until(current_offer_slugs, 40)
+    if not slugs:
+        raise RuntimeError("the free games page shows no active Free Now offer linked to a product")
+    return slugs
 
 
 def product(slug):
@@ -398,14 +413,32 @@ def click_get():
     """Real click on the sidebar's Get button (other offers on the page may have one too)."""
     if page_in_library():
         return False
-    box = br.eval_js("const r = document.querySelector('section[class*=sidebar]').getBoundingClientRect();"
-                     " return {l: r.left, t: r.top, r: r.right, b: r.bottom}")
-    for r in br.find_text("^Get$"):
-        if r["h"] < 60 and box["l"] <= r["x"] <= box["r"] and box["t"] <= r["y"] <= box["b"]:
-            br.click_at(r)
-            return True
-    log("no Get button in the sidebar")
-    return False
+    # A tall product sidebar can place Get below Firefox's content viewport.
+    # Re-read geometry after scrolling and reject clicks intercepted by overlays.
+    button = """
+        const side = document.querySelector('section[class*=sidebar]');
+        const b = side && [...side.querySelectorAll('button, [role=button], a')]
+            .find(el => el.innerText.trim() === 'Get' && el.getBoundingClientRect().width > 0);
+        if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return null;
+    """
+    if not br.eval_js(button + """
+        b.scrollIntoView({block:'center', behavior:'instant'});
+        return true;
+    """):
+        log("no enabled Get button in the sidebar")
+        return False
+    time.sleep(0.3)
+    r = br.eval_js(button + """
+        const rect = b.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        if (!b.contains(document.elementFromPoint(x, y))) return null;
+        return {x, y, sx:mozInnerScreenX, sy:mozInnerScreenY, dpr:devicePixelRatio};
+    """)
+    if not r:
+        log("Get is obscured or outside the viewport after scrolling")
+        return False
+    br.click_at(r)
+    return True
 
 
 def record(state, slug, status, order=None):
